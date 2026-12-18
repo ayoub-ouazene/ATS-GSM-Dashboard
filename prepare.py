@@ -27,45 +27,59 @@ FIELDS = {
 
 def report_date(name):
     normalized = unquote(name).lower().replace('\\', '/')
-    match = re.search(r'(20\d{2})/[^/]*?(\d{2})[-_](\d{2})(?:[-_]20\d{2})?\.csv$', normalized)
-    if match:
+    match = re.search(r'(?<!\d)(\d{2})[-_](\d{2})(?:[-_](20\d{2}))?\.csv$', normalized)
+    folder = re.search(r'(20\d{2})/[^/]+$', normalized)
+    if match and (match[3] or folder):
         try:
-            return date(int(match[1]), int(match[3]), int(match[2]))
+            return date(int(match[3] or folder[1]), int(match[2]), int(match[1]))
         except ValueError:
             return None
     return None
 
 
-def batches(binary):
-    text = TextIOWrapper(binary, encoding='utf-8-sig', errors='replace', newline='')
-    header = text.readline()
-    delimiter = ';' if header.count(';') > header.count(',') else ','
-    reader = csv.DictReader(chain([header], text), delimiter=delimiter)
-    missing = set(FIELDS.values()) - set(reader.fieldnames or [])
-    if missing:
-        raise ValueError(f'Missing CSV columns: {", ".join(sorted(missing))}')
-    columns = {key: [] for key in FIELDS}
-    for row in reader:
-        for key, header in FIELDS.items():
-            columns[key].append(row[header])
-        if len(columns['description']) == 70_000:
+def batches(binary, *, strict=False):
+    with TextIOWrapper(binary, encoding='utf-8-sig', errors='strict' if strict else 'replace', newline='') as text:
+        header = text.readline()
+        delimiter = ';' if header.count(';') > header.count(',') else ','
+        reader = csv.DictReader(chain([header], text), delimiter=delimiter, strict=strict)
+        missing = set(FIELDS.values()) - set(reader.fieldnames or [])
+        if missing:
+            raise ValueError(f'Missing CSV columns: {", ".join(sorted(missing))}')
+        if strict and len(set(reader.fieldnames)) != len(reader.fieldnames):
+            raise ValueError('CSV header contains duplicate columns.')
+        columns = {key: [] for key in FIELDS}
+        for row in reader:
+            if strict and (None in row or any(value is None for value in row.values())):
+                raise ValueError(f'Line {reader.line_num} does not match the CSV header.')
+            for key, field in FIELDS.items():
+                columns[key].append(row[field])
+            if len(columns['description']) == 70_000:
+                yield pa.table({k: pa.array(v, type=pa.string()) for k, v in columns.items()})
+                columns = {key: [] for key in FIELDS}
+        if columns['description']:
             yield pa.table({k: pa.array(v, type=pa.string()) for k, v in columns.items()})
-            columns = {key: [] for key in FIELDS}
-    if columns['description']:
-        yield pa.table({k: pa.array(v, type=pa.string()) for k, v in columns.items()})
 
 
-def ingest(db, source):
+def ingest(db, source, *, strict=False, source_name=None):
     def load(entries, open_file):
         for index, name in enumerate(entries, 1):
-            day = report_date(str(name))
+            label = source_name if source.suffix.lower() == '.csv' and source_name else str(name)
+            day = report_date(label)
+            if strict and day is None:
+                raise ValueError(f'{Path(label).name}: include the report date in the filename (DD-MM-YYYY.csv).')
             if day:
                 db.execute('INSERT INTO report_days VALUES (?)', [day])
-            with open_file(name) as stream:
-                for batch in batches(stream):
-                    db.register('incoming', batch)
-                    db.execute('INSERT INTO raw SELECT * FROM incoming')
-                    db.unregister('incoming')
+            try:
+                with open_file(name) as stream:
+                    for batch in batches(stream, strict=strict):
+                        db.register('incoming', batch)
+                        db.execute('INSERT INTO raw SELECT * FROM incoming')
+                        db.unregister('incoming')
+            except (csv.Error, UnicodeError, ValueError) as error:
+                if not strict:
+                    raise
+                detail = 'CSV must use UTF-8 encoding.' if isinstance(error, UnicodeError) else str(error)
+                raise ValueError(f'{Path(label).name}: {detail}') from error
             if index % 40 == 0 or index == len(entries):
                 print(f'Loaded {index:,}/{len(entries):,} daily reports', flush=True)
         return len(entries)
@@ -75,7 +89,12 @@ def ingest(db, source):
         return load(paths, lambda p: p.open('rb'))
     if source.suffix.lower() == '.zip':
         with ZipFile(source) as archive:
-            return load(sorted(x for x in archive.namelist() if x.lower().endswith('.csv')), archive.open)
+            entries = [item for item in archive.infolist() if not item.is_dir() and item.filename.lower().endswith('.csv')]
+            if strict and (len(entries) > 1_100 or sum(item.file_size for item in entries) > 256 * 1024 * 1024):
+                raise ValueError('The ZIP exceeds 1,100 reports or 256 MiB of uncompressed CSV data.')
+            if strict and any(item.flag_bits & 1 for item in entries):
+                raise ValueError('Encrypted ZIP reports are not supported.')
+            return load(sorted(item.filename for item in entries), archive.open)
     return load([source], lambda p: p.open('rb'))
 
 
@@ -94,13 +113,15 @@ def build(source, output, dataset, threads):
         scratch.replace(output)
 
 
-def build_database(source, scratch, dataset, threads):
+def build_database(source, scratch, dataset, threads, *, strict=False, source_name=None):
     with duckdb.connect(str(scratch), config={'threads': threads, 'memory_limit': '2GB'}) as db:
         db.execute(f'CREATE TEMP TABLE raw ({", ".join(f"{key} VARCHAR" for key in FIELDS)})')
         db.execute('CREATE TEMP TABLE report_days (day DATE)')
-        file_count = ingest(db, source)
+        file_count = ingest(db, source, strict=strict, source_name=source_name)
         if not file_count:
             raise ValueError('No CSV files found in the selected input.')
+        if strict and db.execute('SELECT count(*) != count(DISTINCT day) FROM report_days').fetchone()[0]:
+            raise ValueError('The upload contains more than one report for the same date.')
         db.create_function('point_cell', point_cells, ['DOUBLE', 'DOUBLE'], 'UBIGINT', type='arrow')
         db.execute(r'''
             CREATE TEMP TABLE parsed AS
@@ -129,6 +150,10 @@ def build_database(source, scratch, dataset, threads):
             count(*) FILTER (WHERE NOT wanted) AS other_category,
             count(*) FILTER (WHERE wanted AND NOT valid_time) AS invalid_time,
             ?::INTEGER AS reports, ?::VARCHAR AS dataset FROM parsed''', [file_count, dataset])
+        if strict:
+            invalid = db.execute('SELECT invalid_time FROM pipeline').fetchone()[0]
+            if invalid:
+                raise ValueError(f'{invalid:,} GSM rows have invalid dates, times, or reversed intervals. Use DD/MM/YYYY and HH:MM:SS.')
         db.execute('DROP TABLE raw')
         print('Normalizing timestamps, checking GPS and indexing H3 cells', flush=True)
         db.execute('''
@@ -169,7 +194,16 @@ def build_database(source, scratch, dataset, threads):
         db.execute('''CREATE TABLE available AS
             SELECT DISTINCT day FROM report_days
             UNION SELECT DISTINCT start_ts::DATE FROM events WHERE NOT EXISTS (SELECT 1 FROM report_days)''')
-        db.execute('''CREATE TABLE stats AS SELECT count(*) AS event_rows,
+        refresh_stats(db)
+        if not cell_ids and not strict:
+            raise ValueError('No usable, geolocated low-signal events were found.')
+        result = db.execute('SELECT p.*,s.* FROM pipeline p, stats s').fetchone()
+        names = [col[0] for col in db.description]
+        print(dict(zip(names, result)), flush=True)
+
+
+def refresh_stats(db):
+    db.execute('''CREATE OR REPLACE TABLE stats AS SELECT count(*) AS event_rows,
             count(*) FILTER (WHERE c8 IS NULL) AS unmapped,
             count(*) FILTER (WHERE segment IN ('GPS speed flag', 'Invalid endpoint')) AS gps_flags,
             count(*) FILTER (WHERE duration_flag) AS duration_flags,
@@ -179,11 +213,6 @@ def build_database(source, scratch, dataset, threads):
             quantile_cont(lat, 0.02) AS south, quantile_cont(lon, 0.02) AS west,
             quantile_cont(lat, 0.98) AS north, quantile_cont(lon, 0.98) AS east
             FROM events''')
-        if not cell_ids:
-            raise ValueError('No usable, geolocated low-signal events were found.')
-        result = db.execute('SELECT p.*,s.* FROM pipeline p, stats s').fetchone()
-        names = [col[0] for col in db.description]
-        print(dict(zip(names, result)), flush=True)
 
 
 if __name__ == '__main__':

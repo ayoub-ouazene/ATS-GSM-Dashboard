@@ -1,4 +1,4 @@
-"""Local, read-only API for the GSM signal observatory."""
+"""Local API for the GSM signal observatory."""
 
 from datetime import date, datetime, timedelta
 from functools import lru_cache
@@ -6,12 +6,16 @@ import argparse
 import json
 from pathlib import Path
 import re
+from threading import Lock
+from urllib.parse import urlsplit
 
 import duckdb
 from flask import Flask, jsonify, request, send_file
 from h3.api import basic_int as h3
 from waitress import serve
+from werkzeug.exceptions import RequestEntityTooLarge
 
+from archive_import import MAX_UPLOAD_BYTES, archive_revision, import_reports
 from prepare import DEFAULT_DB, ROOT
 
 WINDOW = '''e.start_ts < ? AND (e.end_ts > ? OR (e.seconds = 0 AND e.start_ts >= ?))'''
@@ -87,10 +91,11 @@ def map_cells(db, start, end, resolution, bounds):
     ''', [start, end, end, start, start, *params])]
 
 
-def timeline(db, start, end, context):
+def timeline(db, start, end, context, bucket=None):
     join, constraint, params = context
-    hours = (end - start).total_seconds() / 3600
-    bucket = 'hour' if hours <= 72 else 'day' if hours <= 24 * 110 else 'week'
+    if bucket is None:
+        hours = (end - start).total_seconds() / 3600
+        bucket = 'hour' if hours <= 72 else 'day' if hours <= 24 * 110 else 'week'
     return bucket, rows(db, f'''
         WITH boundaries AS (
             SELECT {bucket}_bin AS stamp, greatest({bucket}_bin, ?::TIMESTAMP) AS begin,
@@ -145,15 +150,16 @@ def weekly_profile(db, start, end, context):
     ''', [start, end, start, end, *params])
 
 
-def create_app(db_path=DEFAULT_DB, forecast_path=None):
-    application = Flask(__name__, static_folder=str(ROOT / 'static'), static_url_path='/static')
+def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
+    application = Flask(__name__, static_folder=None)
     db_path = Path(db_path)
     forecast_path = Path(forecast_path) if forecast_path else db_path.with_suffix('.forecast.json')
+    import_lock = Lock()
 
     def connect():
         if not db_path.is_file():
             raise FileNotFoundError('Local data is missing. Run prepare.py or follow the sample setup in README.md.')
-        return duckdb.connect(str(db_path), read_only=True, config={'threads': 4, 'memory_limit': '2GB'})
+        return duckdb.connect(str(db_path), read_only=not enable_imports, config={'threads': 4, 'memory_limit': '2GB'})
 
     @application.errorhandler(ValueError)
     @application.errorhandler(KeyError)
@@ -164,9 +170,9 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None):
     def missing_data(error):
         return jsonify(error=str(error)), 503
 
-    @application.get('/')
-    def index():
-        return application.send_static_file('index.html')
+    @application.errorhandler(RequestEntityTooLarge)
+    def upload_too_large(error):
+        return jsonify(error='The upload exceeds the 32 MiB limit.'), 413
 
     @application.get('/methodology')
     def methodology():
@@ -179,9 +185,43 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None):
     @application.get('/api/meta')
     def metadata():
         with connect() as db:
-            metadata = rows(db, 'SELECT p.*, s.* FROM pipeline p, stats s')[0]
-            metadata['days'] = [day[0].isoformat() for day in db.execute('SELECT day FROM available ORDER BY day').fetchall()]
+            metadata = read_metadata(db)
         return jsonify(metadata)
+
+    def read_metadata(db):
+        return {
+            **rows(db, 'SELECT p.*, s.* FROM pipeline p, stats s')[0],
+            'days': [day[0].isoformat() for day in db.execute('SELECT day FROM available ORDER BY day').fetchall()],
+            'imports_enabled': enable_imports,
+        }
+
+    @application.post('/api/import/<action>')
+    def update_archive(action):
+        if not enable_imports or action not in {'verify', 'append'}:
+            return jsonify(error='Dataset imports are disabled.'), 404
+        local_hosts = {'127.0.0.1', 'localhost', '::1'}
+        hosts = [request.host, request.headers.get('X-Forwarded-Host', request.host)]
+        origin = request.headers.get('Origin')
+        if (request.headers.get('X-Archive-Import') != '1'
+                or request.headers.get('Sec-Fetch-Site') == 'cross-site'
+                or any(urlsplit('//' + host).hostname not in local_hosts for host in hosts)
+                or (origin and urlsplit(origin).hostname not in local_hosts)):
+            return jsonify(error='Dataset imports are only available from the local dashboard.'), 403
+        request.max_content_length = MAX_UPLOAD_BYTES + 1024 * 1024
+        if not import_lock.acquire(blocking=False):
+            return jsonify(error='An import is in progress. Try again when it finishes.'), 409
+        try:
+            upload = request.files.get('archive')
+            if not upload:
+                raise ValueError('Select a CSV or ZIP file.')
+            append = action == 'append'
+            report = import_reports(connect, upload, append=append)
+            if append:
+                with connect() as db:
+                    return jsonify(preview=report, metadata=read_metadata(db))
+            return jsonify(preview=report)
+        finally:
+            import_lock.release()
 
     @application.get('/api/summary')
     def summary():
@@ -219,12 +259,16 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None):
     def series():
         start, end = window()
         context = selector()
+        compare_window = window('compare_start', 'compare_end') if 'compare_start' in request.args and 'compare_end' in request.args else None
+        longest_hours = max((end - start).total_seconds() / 3600,
+                            (compare_window[1] - compare_window[0]).total_seconds() / 3600 if compare_window else 0)
+        common_bucket = 'hour' if longest_hours <= 72 else 'day' if longest_hours <= 24 * 110 else 'week'
         with connect() as db:
-            bucket, points = timeline(db, start, end, context)
+            bucket, points = timeline(db, start, end, context, common_bucket)
             comparison_bucket = None
             before = []
-            if 'compare_start' in request.args and 'compare_end' in request.args:
-                comparison_bucket, before = timeline(db, *window('compare_start', 'compare_end'), context)
+            if compare_window:
+                comparison_bucket, before = timeline(db, *compare_window, context, common_bucket)
         return jsonify(bucket=bucket, points=points, comparison_bucket=comparison_bucket, comparison=before)
 
     @application.get('/api/events')
@@ -254,6 +298,9 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None):
         if not forecast_path.exists():
             return jsonify(error='No trained model for this database. Run forecast.py to build it.'), 404
         result = json.loads(forecast_path.read_text(encoding='utf-8'))
+        with connect() as db:
+            if result.get('archive_revision') != archive_revision(db):
+                return jsonify(error='The archive has changed. Run forecast.py again to refresh forecasts.'), 409
         for field in ('predictions', 'anomalies'):
             result[field] = [{**geometry(int(item['cell'], 16)), **item} for item in result[field]]
         return jsonify(result)
@@ -274,5 +321,7 @@ if __name__ == '__main__':
     cli.add_argument('--db', type=Path, default=DEFAULT_DB)
     cli.add_argument('--forecast', type=Path)
     cli.add_argument('--port', type=int, default=8050)
+    cli.add_argument('--enable-imports', action='store_true', help='Allow local CSV and ZIP imports')
     args = cli.parse_args()
-    serve(create_app(args.db, args.forecast), host='127.0.0.1', port=args.port, threads=4)
+    serve(create_app(args.db, args.forecast, enable_imports=args.enable_imports),
+          host='127.0.0.1', port=args.port, threads=4, max_request_body_size=MAX_UPLOAD_BYTES + 1024 * 1024)

@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 *.log
 artifacts/
+node_modules/
+.next/
+out/
+*.tsbuildinfo

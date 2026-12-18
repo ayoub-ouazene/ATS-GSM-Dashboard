@@ -1,8 +1,8 @@
-# Signal Atlas
+# ATS GSM Observatory
 
 ## Methodology and design report for HAICK 2026
 
-Signal Atlas helps a telecom operator decide which recorded low-signal clusters deserve investigation. The application combines a map, historical comparison, event inspection, report coverage and a forecast of logged events. It is designed for a local live demonstration and runs from the public code with either the private competition archive or a fictional preview dataset. [Official challenge brief](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
+ATS GSM Observatory helps a telecom operator decide which recorded low-signal clusters deserve investigation. The application combines a map, historical comparison, event inspection, report coverage and a forecast of logged events. It is designed for a local live demonstration and runs from the public code with either the private competition archive or a fictional preview dataset. [Official challenge brief](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
 
 ### 1. Exploration and hypotheses
 
@@ -83,11 +83,11 @@ The forecast is evaluated as a historical replay from the last available report.
 4. Present the model and its baseline comparison, forecast interval and anomaly workflow. Open a flagged anomaly's underlying records.
 5. Close with the public source, reproducible preprocessing and methodology. Run the demo locally with the private archive, or use the synthetic dataset for a public preview.
 
-The [README](README.md) contains the exact run commands. The implementation lives in `prepare.py`, `forecast.py`, `server.py`, `static/`, and the optional `make_demo.py` preview generator.
+The [README](README.md) contains the exact run commands. The implementation lives in `prepare.py`, `forecast.py`, the Flask API in `server.py`, the Next.js dashboard in `app/`, public map assets in `public/static/`, and the optional `make_demo.py` preview generator.
 
 ### 7. Competition review
 
-| Jury criterion | Where to verify it in Signal Atlas |
+| Jury criterion | Where to verify it in ATS GSM Observatory |
 | --- | --- |
 | Visual encoding (35) | Zoom the map to change aggregation. Inspect counts, mean durations and sparse outlines against numeric values in the area index and tooltip. |
 | Historical exploration (30) | Brush from the full archive to a day or hour, compare periods and open the weekday profile. Event minutes split at time boundaries. |

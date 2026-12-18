@@ -1,7 +1,8 @@
 """Regression checks for real archive formats and interval-aware endpoints."""
 
 import csv
-from io import StringIO
+from io import BytesIO, StringIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -99,6 +100,59 @@ class ForecastTests(unittest.TestCase):
         daily.loc[6, ['events', 'minutes']] = np.nan
         missing, _ = feature_frame(daily)
         self.assertTrue(pd.isna(missing.loc[8, 'events_mean7']))
+
+
+class ArchiveImportTests(unittest.TestCase):
+    def test_preview_append_and_reject_conflicts(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / '01-03-2024.csv'
+            database = folder / 'test.duckdb'
+            forecast = folder / 'test.forecast.json'
+
+            def report(day, longitude):
+                buffer = StringIO()
+                writer = csv.writer(buffer, delimiter=';')
+                writer.writerow(FIELDS.values())
+                writer.writerow([
+                    'Signal GSM < 30%', day, '00:00:00', day, '00:01:00',
+                    '00:01:00', f'{longitude},36', f'{longitude},36',
+                ])
+                return buffer.getvalue().encode()
+
+            source.write_bytes(report('01/03/2024', 3))
+            build(source, database, 'demo', 2)
+            forecast.write_text(json.dumps({'predictions': [], 'anomalies': []}), encoding='utf-8')
+            self.assertFalse(create_app(database).test_client().get('/api/meta').get_json()['imports_enabled'])
+            client = create_app(database, forecast, enable_imports=True).test_client()
+
+            def upload(action, content, name='01-04-2024.csv'):
+                return client.post(
+                    f'/api/import/{action}', data={'archive': (BytesIO(content), name)},
+                    headers={'X-Archive-Import': '1'}, content_type='multipart/form-data',
+                )
+
+            content = report('01/04/2024', 5)
+            self.assertEqual(client.get('/api/forecast').status_code, 200)
+            self.assertEqual(client.post('/api/import/append').status_code, 403)
+            self.assertIn('Missing CSV columns', upload('verify', b'Unknown\nvalue\n').get_json()['error'])
+            invalid = report('31/02/2024', 5)
+            self.assertIn('invalid dates', upload('append', invalid).get_json()['error'])
+            self.assertIn('already exists', upload('verify', content, '01-03-2024.csv').get_json()['error'])
+            self.assertEqual(upload('verify', content).get_json()['preview']['events'], 1)
+            self.assertEqual(client.get('/api/meta').get_json()['event_rows'], 1)
+            result = upload('append', content)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            metadata = result.get_json()['metadata']
+            self.assertEqual(metadata['days'], ['2024-03-01', '2024-04-01'])
+            self.assertEqual((metadata['reports'], metadata['raw_rows'], metadata['event_rows']), (2, 2, 2))
+            events = client.get('/api/events', query_string={
+                'start': '2024-03-01T00:00', 'end': '2024-04-02T00:00',
+            }).get_json()['events']
+            self.assertEqual({row['id'] for row in events}, {1, 2})
+            self.assertEqual(upload('append', content).status_code, 400)
+            self.assertEqual(client.get('/api/meta').get_json()['event_rows'], 2)
+            self.assertEqual(client.get('/api/forecast').status_code, 409)
 
 
 if __name__=='__main__':

@@ -14,6 +14,7 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from threadpoolctl import threadpool_limits
 
+from archive_import import archive_revision
 from prepare import DEFAULT_DB
 
 TARGETS = ('events', 'minutes')
@@ -49,10 +50,11 @@ def daily_source(database, cell_limit):
             GROUP BY 1, 2
         ''').df()
         dataset = db.execute('SELECT dataset FROM pipeline').fetchone()[0]
+        revision = archive_revision(db)
     index = pd.MultiIndex.from_product([selected, calendar], names=['zone', 'day'])
     daily = data.set_index(['zone', 'day']).reindex(index).fillna(0).reset_index()
     daily.loc[~daily.day.isin(available), list(TARGETS)] = np.nan
-    return daily, selected, available, (train_days, validation, calibration, test), dataset
+    return daily, selected, available, (train_days, validation, calibration, test), dataset, revision
 
 
 def feature_frame(daily):
@@ -166,13 +168,13 @@ def detect_anomalies(daily, available):
 
 
 def run(database, output, cell_limit):
-    daily, cells, available, split, dataset = daily_source(database, cell_limit)
+    daily, cells, available, split, dataset, revision = daily_source(database, cell_limit)
     frame, features = feature_frame(daily)
     forecast_day = available.max() + pd.Timedelta(days=1)
     with threadpool_limits(limits=4):
         metrics, models, forecasts, backtest = benchmark(frame, features, split, forecast_day)
     result = {
-        'dataset': dataset, 'last_report': available.max().date().isoformat(), 'forecast_day': forecast_day.date().isoformat(),
+        'dataset': dataset, 'archive_revision': revision, 'last_report': available.max().date().isoformat(), 'forecast_day': forecast_day.date().isoformat(),
         'resolution': 5, 'zone_count': len(cells), 'metrics': metrics, 'predictions': forecasts,
         'backtest': backtest, 'anomalies': detect_anomalies(daily, available),
         'splits': {name: {'start': days[0].date().isoformat(), 'end': days[-1].date().isoformat(), 'days': len(days), 'rows': len(days) * len(cells)}

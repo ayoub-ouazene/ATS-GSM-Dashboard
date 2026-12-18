@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-STATIC = Path(__file__).resolve().parent / 'static'
+STATIC = Path(__file__).resolve().parent / 'public' / 'static'
 LEAFLET = 'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/'
 EARTH = 'https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/'
 FONTS = 'https://cdn.jsdelivr.net/npm/@fontsource-variable/'
@@ -59,7 +59,11 @@ def basemap():
     countries = json.loads(download(EARTH + 'ne_50m_admin_0_countries.geojson'))
     places = json.loads(download(EARTH + 'ne_50m_populated_places_simple.geojson'))
     borders = {'type': 'FeatureCollection', 'features': []}
-    include = {'DZA', 'MAR', 'TUN', 'LBY', 'MRT', 'MLI', 'NER', 'ESH', 'ESP', 'PRT', 'ITA', 'FRA', 'GIB', 'MLT', 'SEN', 'TCD', 'EGY', 'AND', 'BFA'}
+    include = {
+        'DZA', 'MAR', 'TUN', 'LBY', 'MRT', 'MLI', 'NER', 'ESH',
+        'EGY', 'TCD', 'SDN', 'NGA', 'BEN', 'BFA', 'SEN', 'GMB', 'GIN', 'GNB',
+        'ESP', 'PRT', 'FRA', 'ITA', 'GIB', 'MLT', 'AND', 'GRC', 'ALB', 'HRV',
+    }
     for feature in countries['features']:
         props = feature['properties']
         if props['ADM0_A3'] in include or props['SOV_A3'] in include:

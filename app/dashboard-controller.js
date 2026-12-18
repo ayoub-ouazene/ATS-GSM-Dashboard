@@ -1,18 +1,20 @@
 "use strict";
 
+import { observeTranslations, setLocale, tr, translateDom } from "./i18n";
+
 const $ = (id) => document.getElementById(id);
-const nf = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
-const compact = new Intl.NumberFormat("en", {
+let nf = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
+let compact = new Intl.NumberFormat("en", {
   notation: "compact",
   maximumFractionDigits: 1,
 });
-const dateFormat = new Intl.DateTimeFormat("en-GB", {
+let dateFormat = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
   year: "numeric",
   timeZone: "UTC",
 });
-const shortDate = new Intl.DateTimeFormat("en-GB", {
+let shortDate = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
   month: "short",
   timeZone: "UTC",
@@ -27,11 +29,20 @@ const state = {
   mapRows: [],
   comparisonRows: [],
   buses: {},
+  locale: localStorage.getItem("ats-locale") === "fr" ? "fr" : "en",
+  theme: localStorage.getItem("ats-theme") === "light" ? "light" : "dark",
 };
+function updateFormatters() {
+  const locale = state.locale === "fr" ? "fr-FR" : "en-GB";
+  nf = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  compact = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+  dateFormat = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  shortDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", timeZone: "UTC" });
+}
 const sections = {
   overview: [
-    "Signal overview",
-    "Explore where and when the fleet recorded signal below 30%.",
+    "GSM signal drops",
+    "Events recorded below 30% signal across the fleet.",
   ],
   events: [
     "Event explorer",
@@ -53,12 +64,12 @@ const modelNames = {
   trailing_week_mean: "Trailing 7-day mean",
 };
 const palette = [
-  "#509895",
-  "#6fada1",
-  "#92c3a1",
-  "#b5d581",
-  "#d8e66d",
-  "#f7ef63",
+  "#145b86",
+  "#117699",
+  "#0c95aa",
+  "#20b3bd",
+  "#58d0d0",
+  "#a4e7e4",
 ];
 
 function iso(ms) {
@@ -80,7 +91,7 @@ function duration(seconds) {
   if (seconds < 60) return `${number(seconds)} s`;
   if (seconds < 3600) return `${number(seconds / 60)} min`;
   if (seconds < 86400 * 2) return `${number(seconds / 3600)} h`;
-  return `${number(seconds / 86400)} d`;
+  return `${number(seconds / 86400)} ${state.locale === "fr" ? "j" : "d"}`;
 }
 function esc(value) {
   return String(value ?? "").replace(
@@ -213,12 +224,12 @@ function updateComparisonInputs() {
 
 function syncComparison() {
   const on = Boolean(state.compare);
-  $("compare-label").textContent = on ? "Stop comparing" : "Compare periods";
+  $("compare-label").textContent = on ? "Close comparison" : "Compare periods";
+  $("comparison-mode").textContent = on && !state.autoCompare ? "Custom dates" : "Previous period";
   $("compare-toggle").setAttribute("aria-expanded", String(on));
   $("compare-form").hidden = !on || state.view !== "overview";
-  $("compare-hint").textContent = state.autoCompare
-    ? "Comparing with the preceding period of the same length. Change the dates below to use a different period."
-    : "Comparing with your chosen dates. The end time is exclusive.";
+  $("comparison-error").hidden = true;
+  $("compare-previous").hidden = state.autoCompare;
   if (on) updateComparisonInputs();
 }
 
@@ -265,19 +276,20 @@ function openArchiveWindow(view, start, end, cell) {
   navigate(view);
 }
 function windowText(start, end) {
+  const separator = state.locale === "fr" ? " au " : " to ";
   if (start.endsWith("T00:00") && end.endsWith("T00:00")) {
     const last = iso(time(end) - dayLength);
-    return last === start ? day(start) : day(start) + " to " + day(last);
+    return last === start ? day(start) : day(start) + separator + day(last);
   }
   return (
     day(start) +
     " " +
     start.slice(11, 16) +
-    " to " +
+    separator +
     day(end) +
     " " +
     end.slice(11, 16) +
-    " (exclusive)"
+    ` ${tr("(exclusive)")}`
   );
 }
 
@@ -329,6 +341,9 @@ function navigate(view) {
 const earth = fetch("/static/basemap.json")
   .then((response) => response.json())
   .catch(() => null);
+const wilayaData = fetch("/wilayas.json")
+  .then((response) => response.json())
+  .catch(() => null);
 
 function mapObject(id, options = {}) {
   const map = L.map(id, {
@@ -345,40 +360,32 @@ function mapObject(id, options = {}) {
   map.attributionControl.addAttribution("Natural Earth");
   const texturePane = map.createPane("land");
   texturePane.style.zIndex = 230;
-  const reliefPane = map.createPane("relief");
-  reliefPane.style.zIndex = 235;
-  reliefPane.style.pointerEvents = "none";
-  const relief = L.imageOverlay(
-    "/static/terrain.webp",
-    [
-      [11.1784, -22.5],
-      [48.9225, 33.75],
-    ],
-    {
-      pane: "relief",
-      opacity: 0.62,
+  const boundaryPane = map.createPane("wilaya-boundaries");
+  boundaryPane.style.zIndex = 235;
+  boundaryPane.style.pointerEvents = "none";
+  wilayaData.then((data) => {
+    if (!data) return;
+    L.geoJSON(data, {
+      pane: "wilaya-boundaries",
       interactive: false,
-      attribution:
-        '<a href="/static/vendor/TERRAIN-ATTRIBUTION.md" target="_blank" rel="noopener">Mapzen terrain</a>',
-    },
-  );
-  function showRegionalRelief() {
-    if (map.getZoom() <= 7) relief.addTo(map);
-    else relief.remove();
-  }
-  showRegionalRelief();
-  map.on("zoomend", showRegionalRelief);
+      attribution: '<a href="https://github.com/namrouche993/algeria-wilayas-geojson" target="_blank" rel="noopener">Wilaya boundaries</a>',
+      style: { color: "#6e8994", weight: 0.7, opacity: 0.57, fill: false },
+    }).addTo(map);
+  });
   const labels = L.layerGroup().addTo(map);
   earth.then((data) => {
     if (!data) return;
     L.geoJSON(data.countries, {
       pane: "land",
       interactive: false,
-      style: {
-        color: "#73959c",
-        weight: 0.8,
-        fillColor: "#325868",
-        fillOpacity: 1,
+      style: (feature) => {
+        const algeria = feature.properties.name === "Algeria";
+        return {
+          color: algeria ? "#819da9" : "#506a7b",
+          weight: algeria ? 1.1 : 0.75,
+          fillColor: algeria ? "#304c59" : "#233847",
+          fillOpacity: 1,
+        };
       },
     }).addTo(map);
     if (id !== "detail-map") {
@@ -386,8 +393,8 @@ function mapObject(id, options = {}) {
       const lineStyle = {
         pane: "land",
         interactive: false,
-        color: "#9bb9bc",
-        opacity: 0.24,
+        color: "#83a0ad",
+        opacity: 0.18,
         weight: 0.6,
         dashArray: "2 4",
       };
@@ -465,8 +472,8 @@ function mapObject(id, options = {}) {
           continue;
         occupied.push({ left, top, right, bottom });
         const icon = L.divIcon({
-          className: country ? "country-label" : "place-label",
-          html: country ? esc(name) : `<i></i>${esc(name)}`,
+          className: country ? `country-label${name === "Algeria" ? " map-home-country" : ""}` : "place-label",
+          html: country ? esc(tr(name)) : `<i></i>${esc(name)}`,
           iconSize: [0, 0],
           iconAnchor: anchor,
         });
@@ -488,14 +495,12 @@ function mapObject(id, options = {}) {
 }
 
 function resetExtent(map) {
-  const { south, west, north, east } = state.meta;
-  map.fitBounds(
-    [
-      [south - 0.9, west - 1.2],
-      [north + 0.8, east + 1.2],
-    ],
-    { maxZoom: 7.5, padding: [20, 18], animate: false },
-  );
+  // Keep a national overview even when the selected period has only one point.
+  map.fitBounds([[18, -9.5], [38.5, 12.5]], {
+    maxZoom: 5,
+    padding: [20, 18],
+    animate: false,
+  });
 }
 function zoomResolution(zoom) {
   return zoom < 4.5
@@ -516,23 +521,69 @@ function fillColor(value) {
     Math.min(palette.length - 1, Math.floor(scaled * (palette.length - 1)))
   ];
 }
-function areaName(cell) {
-  const nearby = state.places || [];
-  let nearest = null;
-  let min = 0.55;
-  for (const place of nearby) {
-    const distance = Math.hypot(
-      place.lat - cell.lat,
-      (place.lon - cell.lon) * Math.cos((cell.lat * Math.PI) / 180),
-    );
-    if (distance < min) {
-      min = distance;
-      nearest = place.name;
-    }
+function pointInRing(lon, lat, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > lat) !== (b[1] > lat) &&
+        lon < ((b[0] - a[0]) * (lat - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
   }
-  return nearest
-    ? `Near ${nearest}`
-    : `${Math.abs(cell.lat).toFixed(2)}° ${cell.lat >= 0 ? "N" : "S"}, ${Math.abs(cell.lon).toFixed(2)}° ${cell.lon >= 0 ? "E" : "W"}`;
+  return inside;
+}
+function pointInWilaya(lon, lat, polygons) {
+  return polygons.some((rings) => pointInRing(lon, lat, rings[0]) &&
+    !rings.slice(1).some((hole) => pointInRing(lon, lat, hole)));
+}
+function ringDistance(lat, lon, ring) {
+  const scale = Math.cos(lat * Math.PI / 180);
+  let nearest = Infinity;
+  for (let index = 1; index < ring.length; index++) {
+    const [a, b] = [ring[index - 1], ring[index]];
+    const x = (a[0] - lon) * scale, y = a[1] - lat;
+    const dx = (b[0] - a[0]) * scale, dy = b[1] - a[1];
+    const length = dx * dx + dy * dy;
+    const fraction = length ? Math.max(0, Math.min(1, -(x * dx + y * dy) / length)) : 0;
+    nearest = Math.min(nearest, Math.hypot(x + fraction * dx, y + fraction * dy));
+  }
+  return nearest;
+}
+function regionName(lat, lon) {
+  if (lat >= 32) return lon < 0.5 ? "Northwest" : lon > 4.5 ? "Northeast" : "North Central";
+  return lon < 0 ? "Southwest" : lon > 5 ? "Southeast" : "South Central";
+}
+function areaName(cell) {
+  const key = cell.cell || `${cell.lat.toFixed(4)},${cell.lon.toFixed(4)}`;
+  if (!state.areaNames) state.areaNames = new Map();
+  if (state.areaNames.has(key)) return state.areaNames.get(key);
+  let found = state.wilayas?.find((entry) =>
+    cell.lon >= entry.bbox[0] && cell.lon <= entry.bbox[2] &&
+    cell.lat >= entry.bbox[1] && cell.lat <= entry.bbox[3] &&
+    pointInWilaya(cell.lon, cell.lat, entry.polygons));
+  let prefix = "";
+  if (!found && cell.boundary?.length) {
+    // A coastal hexagon can contain land while its center is offshore.
+    const scale = Math.cos(cell.lat * Math.PI / 180);
+    let nearest = Math.max(...cell.boundary.map(([lat, lon]) =>
+      Math.hypot(lat - cell.lat, (lon - cell.lon) * scale)));
+    for (const entry of state.wilayas || []) {
+      const [west, south, east, north] = entry.bbox;
+      const dx = Math.max(west - cell.lon, cell.lon - east, 0) * scale;
+      const dy = Math.max(south - cell.lat, cell.lat - north, 0);
+      if (Math.hypot(dx, dy) > nearest) continue;
+      for (const [ring] of entry.polygons) {
+        const distance = ringDistance(cell.lat, cell.lon, ring);
+        if (distance >= nearest) continue;
+        nearest = distance;
+        found = entry;
+      }
+    }
+    if (found) prefix = tr("Near") + " ";
+  }
+  const label = found
+    ? `${prefix}${found.name} · ${tr(regionName(cell.lat, cell.lon))}`
+    : tr("Outside mapped wilayas");
+  state.areaNames.set(key, label);
+  return label;
 }
 
 function loadMap() {
@@ -547,13 +598,7 @@ function loadMap() {
   ];
   if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return;
   const center = state.map.getCenter();
-  $("resolution").textContent = [center.lat, center.lng]
-    .map((value, index) => {
-      const direction =
-        index === 0 ? (value >= 0 ? "N" : "S") : value >= 0 ? "E" : "W";
-      return Math.abs(value).toFixed(2) + "\u00b0" + direction;
-    })
-    .join("  /  ");
+  $("resolution").textContent = `${areaName({ lat: center.lat, lon: center.lng })} · H3 ${resolution}`;
   $("resolution").title =
     `Map center, events grouped by start location at H3 resolution ${resolution}`;
   $("map-notice").dataset.loading = "true";
@@ -623,8 +668,10 @@ function drawMap() {
       dashArray: cell.count < 5 ? "2 3" : null,
       bubblingMouseEvents: false,
     });
+    const eventLabel = tr("Events").toLocaleLowerCase();
+    const reference = delta ? number(delta.count) : state.mapLimited ? tr("Unlisted") : "0";
     shape.bindTooltip(
-      `<b>${esc(areaName(cell))}</b><br>${number(cell.count)} events · ${duration(mean)} mean${cell.count < 5 ? "<br>Sparse observation" : ""}${state.compare ? `<br>Comparison: ${delta ? number(delta.count) : state.mapLimited ? "unlisted" : "0"} events` : ""}`,
+      `<b>${esc(areaName(cell))}</b><br>${number(cell.count)} ${eventLabel} · ${tr("Mean duration")}: ${duration(mean)}${cell.count < 5 ? "<br>" + tr("Sparse observation") : ""}${state.compare ? `<br>${tr("Comparison")}: ${reference} ${eventLabel}` : ""}`,
     );
     shape.on("click", () => selectCell(cell));
     shape.addTo(state.mapLayer);
@@ -665,15 +712,13 @@ function renderHotspots() {
   const mode = $("hotspot-sort").value;
   const values = {
     count: (cell) => cell.count,
-    seconds: (cell) => cell.seconds,
     mean: (cell) => cell.seconds / cell.count,
   };
   const comparisonOnly = Boolean(
     state.compare && !state.mapRows.length && state.comparisonRows?.length,
   );
-  $("area-instruction").textContent = comparisonOnly
-    ? "Showing comparison areas. Select one to inspect its records."
-    : "Select an area to inspect its events.";
+  $("area-instruction").hidden = !comparisonOnly;
+  $("area-instruction").textContent = "Comparison areas only";
   const ordered = [...(comparisonOnly ? state.comparisonRows : state.mapRows)]
     .sort((a, b) => values[mode](b) - values[mode](a))
     .slice(0, 5);
@@ -685,7 +730,7 @@ function renderHotspots() {
             index,
           ) => `<button class="hotspot" style="--measure:${(100 * values[mode](cell)) / (values[mode](ordered[0]) || 1)}%" data-cell="${cell.cell}" aria-pressed="${state.selected?.cell === cell.cell}">
     <span class="index-rank">${String(index + 1).padStart(2, "0")}</span><span><b>${esc(areaName(cell))}</b><small>${duration(cell.seconds / cell.count)} mean${cell.count < 5 ? " · sparse" : ""}</small></span>
-    <span class="rank-value"><b>${mode === "count" ? number(cell.count) : duration(values[mode](cell))}</b><small>${mode === "count" ? "events" : mode === "mean" ? "mean time" : "total time"}</small></span></button>`,
+    <span class="rank-value"><b>${mode === "count" ? number(cell.count) : duration(values[mode](cell))}</b><small>${mode === "count" ? "events" : "mean time"}</small></span></button>`,
         )
         .join("")
     : '<p class="empty">No mapped events for this period and view.</p>';
@@ -752,6 +797,7 @@ function loadSummary() {
   $("chart-tip").hidden = true;
   $("timeline-caption").textContent = "Loading historical activity…";
   $("period-comparison").hidden = !state.compare;
+  $("compare-plot").hidden = !state.compare;
   if (state.compare)
     $("period-comparison").textContent = "Comparing periods...";
   requestLatest("summary", async (signal) => {
@@ -761,7 +807,7 @@ function loadSummary() {
     ]);
     if (signal.aborted) return;
     $("kpi-count").textContent = number(data.count);
-    $("kpi-time").textContent = duration(data.seconds);
+    $("kpi-time").textContent = data.count ? duration(data.seconds / data.count) : "—";
     $("kpi-mapped").textContent = data.count
       ? `${number((100 * (data.count - data.unmapped)) / data.count)}%`
       : "—";
@@ -778,13 +824,7 @@ function loadSummary() {
       timeline.bucket
     ];
     $("timeline-caption").textContent =
-      `${state.selected ? `${areaName(state.selected)} · ` : ""}${label} · Click or drag to zoom.`;
-    if (
-      timeline.comparison.length &&
-      timeline.comparison_bucket !== timeline.bucket
-    )
-      $("timeline-caption").textContent +=
-        " The comparison uses a different time scale. Compare the period totals below.";
+      `${state.selected ? `${areaName(state.selected)} · ` : ""}${tr(label)} · ${tr(state.compare ? "Shared count scale" : "Event starts")}`;
     state.timeline = timeline;
     drawTimeline();
     const max = Math.max(
@@ -803,17 +843,20 @@ function loadSummary() {
     if (data.comparison) {
       const other = data.comparison;
       const row = (name, start, end, stats, scope) =>
-        `<tr><th scope="row">${name}<small>${esc(windowText(start, end))}</small></th><td data-label="Events">${number(stats.count)}</td><td data-label="Event time">${duration(stats.seconds)}</td><td data-label="Report days">${stats.covered_days}/${unitsDay(start, end)}</td><td><button class="secondary" data-period="${scope}">View events</button></td></tr>`;
+        `<tr><th scope="row">${name}<small>${esc(windowText(start, end))}</small></th><td data-label="Events">${number(stats.count)}</td><td data-label="Mean duration">${stats.count ? duration(stats.seconds / stats.count) : "—"}</td><td data-label="Report days">${stats.covered_days}/${unitsDay(start, end)}</td><td><button class="secondary" data-period="${scope}">View events</button></td></tr>`;
       const change = data.count - other.count;
-      const difference =
-        change === 0
-          ? "Both periods recorded the same event count."
-          : `The selected period recorded ${number(Math.abs(change))} ${change > 0 ? "more" : "fewer"} events${other.count ? ` (${number((100 * Math.abs(change)) / other.count)}%)` : ""}.`;
+      const sameLength = time(params.end) - time(params.start) ===
+        time(params.compare_end) - time(params.compare_start);
+      const comparable = sameLength && data.covered_days > 0 &&
+        data.covered_days === other.covered_days;
+      const difference = comparable
+        ? `${tr("Difference in event count")} · ${change > 0 ? "+" : ""}${number(change)}`
+        : tr("Period lengths or report coverage differ.");
       $("period-comparison").innerHTML =
-        `<h2>Period comparison</h2><p>${esc(state.selected ? areaName(state.selected) : "All areas")} &middot; ${difference}</p>
-        <div class="table-scroll"><table><thead><tr><th>Period</th><th>Events</th><th>Event time</th><th>Report days</th><th>Records</th></tr></thead><tbody>
+        `<h3>Comparison summary</h3><p>${esc(state.selected ? areaName(state.selected) : "All areas")} &middot; ${difference}</p>
+        <div class="table-scroll"><table><thead><tr><th>Period</th><th>Events</th><th>Mean duration</th><th>Report days</th><th>Records</th></tr></thead><tbody>
         ${row("Selected", params.start, params.end, data, "selected")}${row("Comparison", params.compare_start, params.compare_end, other, "prior")}</tbody></table></div>
-        <p>${!other.covered_days ? "The comparison period has no supplied daily reports. Choose dates within the archive for a better comparison." : "Compare report days alongside raw totals. Fleet activity can differ between periods."}</p>`;
+        ${!other.covered_days ? "<p>No reports for the comparison period.</p>" : ""}`;
       for (const button of $("period-comparison").querySelectorAll(
         "[data-period]",
       )) {
@@ -848,7 +891,7 @@ function chart(canvas, points, comparison, options) {
   const gapColor = color("--chart-gap");
   const gridColor = color("--line");
   const insetColor = color("--inset");
-  const barColor = color("--chart-bar");
+  const barColor = color(options.barColor || "--chart-bar");
   const left = 46,
     top = 10,
     bottom = height - 22,
@@ -857,7 +900,7 @@ function chart(canvas, points, comparison, options) {
     ...points.map((x) => x.value),
     ...comparison.map((x) => x.value),
   ];
-  const upper = Math.max(1, ...values) * 1.08;
+  const upper = Math.max(1, options.maxValue ?? Math.max(...values)) * 1.08;
   const at = (index, size) => left + ((index + 0.5) * length) / size;
   const position = (value) => bottom - (value / upper) * (bottom - top);
   ctx.textAlign = "right";
@@ -983,50 +1026,48 @@ function tooltip(tip, event, text) {
 
 function drawTimeline() {
   if (!state.timeline) return;
-  const { points, bucket } = state.timeline,
-    comparison =
-      state.timeline.comparison_bucket === bucket
-        ? state.timeline.comparison
-        : [],
-    metric = $("timeline-metric").value;
+  const { points, bucket, comparison } = state.timeline;
   const mapPoint = (p) => ({
     ...p,
-    value: p[metric],
+    value: p.count,
     gap: p.covered_days < p.expected_days,
   });
-  const format = metric === "seconds" ? duration : number;
-  $("compare-key").hidden = !comparison.length;
+  const sharedMax = Math.max(1, ...points.map((p) => p.count), ...comparison.map((p) => p.count));
+  const options = {
+    axis: (value) => compact.format(Math.round(value)),
+    label: (point) => bucket === "hour" ? point.stamp.slice(11, 16) : dayText(time(point.stamp)),
+    maxValue: sharedMax,
+  };
+  $("selected-plot-label").textContent = `${tr("Selected")} · ${windowText(state.start, state.end)}`;
+  $("compare-plot").hidden = !state.compare;
+  $("timeline-plots").classList.toggle("is-comparing", Boolean(state.compare));
   state.timePlot = chart(
     $("timeline"),
     points.map(mapPoint),
-    comparison.map(mapPoint),
-    {
-      axis: (value) =>
-        metric === "seconds"
-          ? duration(Math.round(value))
-          : compact.format(Math.round(value)),
-      label: (point) =>
-        bucket === "hour"
-          ? `${point.stamp.slice(11, 16)}`
-          : dayText(time(point.stamp)),
-      selection: state.brush,
-    },
+    [],
+    { ...options, selection: state.brush },
   );
+  if (state.compare && comparison.length) {
+    $("comparison-plot-label").textContent = `${tr("Comparison")} · ${windowText(state.compare.start, state.compare.end)}`;
+    state.comparePlot = chart($("compare-timeline"), comparison.map(mapPoint), [], {
+      ...options, barColor: "--comparison",
+    });
+  }
   state.timeTooltip = (index, event) => {
     const target = points[index];
-    const prior =
-      comparison[
-        Math.floor(((index + 0.5) * comparison.length) / points.length)
-      ];
-    const label =
-      bucket === "hour"
-        ? `${day(target.stamp)} · ${target.stamp.slice(11, 16)}`
-        : day(target.stamp);
+    const label = bucket === "hour"
+      ? `${day(target.stamp)} · ${target.stamp.slice(11, 16)}` : day(target.stamp);
     tooltip(
       $("chart-tip"),
       event,
-      `${label}\n${format(target[metric])} ${metric === "count" ? "event starts" : "event time"}\n${target.covered_days}/${target.expected_days} reported days${prior ? `\nComparison ${day(prior.stamp)}: ${format(prior[metric])}` : ""}`,
+      `${label}\n${number(target.count)} ${tr("Event starts").toLocaleLowerCase()}\n${target.covered_days}/${target.expected_days} ${tr("Reported days").toLocaleLowerCase()}`,
     );
+  };
+  state.compareTooltip = (index, event) => {
+    const target = comparison[index];
+    if (!target) return;
+    tooltip($("compare-chart-tip"), event,
+      `${day(target.stamp)}${bucket === "hour" ? " · " + target.stamp.slice(11, 16) : ""}\n${number(target.count)} ${tr("Event starts").toLocaleLowerCase()}\n${target.covered_days}/${target.expected_days} ${tr("Reported days").toLocaleLowerCase()}`);
   };
 }
 
@@ -1088,16 +1129,16 @@ function showEvent(event) {
         : duration(event.reported_seconds),
     ],
     [
-      "Start coordinates",
+      "Start location",
       event.lat === null
         ? "Unavailable"
-        : `${event.lat.toFixed(5)}, ${event.lon.toFixed(5)}`,
+        : areaName({ lat: event.lat, lon: event.lon }),
     ],
     [
-      "End coordinates",
+      "End location",
       event.end_lat === null
         ? "Unavailable"
-        : `${event.end_lat.toFixed(5)}, ${event.end_lon.toFixed(5)}`,
+        : areaName({ lat: event.end_lat, lon: event.end_lon }),
     ],
     [
       "Endpoint gap",
@@ -1140,8 +1181,9 @@ function showEvent(event) {
   const bounds = [start, end].filter(Boolean);
   if (bounds.length)
     state.detailMap.fitBounds(bounds, {
-      maxZoom: 13,
-      padding: [25, 25],
+      // Start at a regional scale, even when the endpoints overlap.
+      maxZoom: 8,
+      padding: [40, 40],
       animate: false,
     });
   else resetExtent(state.detailMap);
@@ -1198,61 +1240,172 @@ function renderQuality() {
       .join("");
   $("quality-metrics").innerHTML = metricMarkup(metrics.slice(0, 4));
   $("quality-diagnostics").innerHTML = metricMarkup(metrics.slice(4));
-  const days = new Set(meta.days),
-    latest = meta.days.at(-1).slice(0, 7);
-  const start = new Date(meta.days[0].slice(0, 7) + "-01T00:00:00Z");
-  const months = [];
-  for (
-    const cursor = new Date(start);
-    cursor.toISOString().slice(0, 7) <= latest;
-    cursor.setUTCMonth(cursor.getUTCMonth() + 1)
-  ) {
-    const month = cursor.toISOString().slice(0, 7);
-    const offset = (cursor.getUTCDay() + 6) % 7;
-    const count = new Date(
-      Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0),
-    ).getUTCDate();
-    const name = new Intl.DateTimeFormat("en-GB", {
-      month: "short",
-      year: "numeric",
-      timeZone: "UTC",
-    }).format(cursor);
-    const items = Array(offset).fill('<span class="blank"></span>');
-    let total = 0;
-    for (let date = 1; date <= count; date++) {
-      const key = `${month}-${String(date).padStart(2, "0")}`;
-      if (days.has(key)) {
-        items.push(
-          `<button data-day="${key}" title="Inspect ${day(key)}" aria-label="Inspect ${day(key)}">${date}</button>`,
-        );
-        total++;
-      } else if (key >= meta.days[0] && key <= meta.days.at(-1)) {
-        items.push(
-          `<button class="missing-day" data-day="${key}" title="No supplied report. Inspect ${day(key)}" aria-label="Inspect ${day(key)}, no supplied report">${date}</button>`,
-        );
-      } else
-        items.push(`<span title="Outside the reporting span">${date}</span>`);
-    }
-    months.push(
-      `<div class="month-card"><h3>${name} <small>${total}/${count}</small></h3><div class="month-days">${items.join("")}</div></div>`,
-    );
+  const days = new Set(meta.days);
+  // Event timestamps can extend past the first or last supplied report.
+  const first = [meta.days[0], meta.first_event?.slice(0, 10)].filter(Boolean).sort()[0];
+  const last = [meta.days.at(-1), meta.last_event?.slice(0, 10)].filter(Boolean).sort().at(-1);
+  const reportsByMonth = new Map();
+  for (const date of days) {
+    const key = date.slice(0, 7);
+    reportsByMonth.set(key, (reportsByMonth.get(key) || 0) + 1);
   }
-  $("calendar-grid").innerHTML = months.join("");
-  $("calendar-grid")
-    .querySelectorAll("[data-day]")
-    .forEach(
-      (button) =>
-        (button.onclick = () => {
-          const start = button.dataset.day + "T00:00";
-          openArchiveWindow(
-            "overview",
-            start,
-            iso(time(start) + dayLength),
-            null,
-          );
-        }),
-    );
+  const firstMonth = first.slice(0, 7);
+  const lastMonth = last.slice(0, 7);
+  const monthFormat = new Intl.DateTimeFormat(state.locale, {
+    month: "long", year: "numeric", timeZone: "UTC",
+  });
+  const months = [];
+  for (const cursor = new Date(firstMonth + "-01T00:00:00Z");
+       cursor.toISOString().slice(0, 7) <= lastMonth;
+       cursor.setUTCMonth(cursor.getUTCMonth() + 1)) {
+    const key = cursor.toISOString().slice(0, 7);
+    const count = reportsByMonth.get(key) || 0;
+    const length = new Date(Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0)).getUTCDate();
+    const firstDay = key === firstMonth ? Number(first.slice(8)) : 1;
+    const lastDay = key === lastMonth ? Number(last.slice(8)) : length;
+    const archiveDays = lastDay - firstDay + 1;
+    months.push({ key, count, length, archiveDays, name: monthFormat.format(cursor) });
+  }
+  state.qualityMonth = months.some((month) => month.key === state.qualityMonth)
+    ? state.qualityMonth : months.at(-1).key;
+  const emptyMonths = months.filter((month) => !month.count).length;
+  const summary = state.locale === "fr"
+    ? `${days.size} jours déclarés sur ${months.length} mois · ${emptyMonths} mois sans rapport`
+    : `${days.size} reported days across ${months.length} months · ${emptyMonths} without reports`;
+  $("coverage-summary").textContent = `${day(first)} – ${day(last)} · ${summary}`;
+  $("quality-months").innerHTML = months.map((month) =>
+    `<button type="button" class="quality-month ${month.key === state.qualityMonth ? "active" : ""}" data-month="${month.key}" aria-pressed="${month.key === state.qualityMonth}"><span>${esc(month.name)}</span><strong>${month.count}/${month.archiveDays} ${tr("Days").toLocaleLowerCase()}</strong><i style="--coverage:${(100 * month.count) / month.archiveDays}%"></i></button>`
+  ).join("");
+  const picker = $("quality-month");
+  picker.replaceChildren(...months.map((month) => new Option(`${month.name} · ${month.count}/${month.archiveDays}`, month.key)));
+  picker.value = state.qualityMonth;
+  const activeIndex = months.findIndex((month) => month.key === state.qualityMonth);
+  $("prev-month").disabled = activeIndex === 0;
+  $("next-month").disabled = activeIndex === months.length - 1;
+  $("prev-month").onclick = () => { state.qualityMonth = months[activeIndex - 1].key; renderQuality(); };
+  $("next-month").onclick = () => { state.qualityMonth = months[activeIndex + 1].key; renderQuality(); };
+  picker.onchange = () => { state.qualityMonth = picker.value; renderQuality(); };
+  $("quality-months").querySelectorAll("[data-month]").forEach((button) => {
+    button.onclick = () => {
+      state.qualityMonth = button.dataset.month;
+      renderQuality();
+      $("quality-months").querySelector(".active")?.focus({ preventScroll: true });
+    };
+  });
+  const month = months[activeIndex];
+  $("selected-month-title").textContent = state.locale === "fr"
+    ? `${month.name} · ${month.count} jours déclarés`
+    : `${month.name} · ${month.count} reported days`;
+  const cursor = new Date(month.key + "-01T00:00:00Z");
+  const offset = (cursor.getUTCDay() + 6) % 7;
+  const items = (state.locale === "fr"
+    ? ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"]
+    : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"])
+    .map((name) => `<b>${name}</b>`);
+  items.push(...Array(offset).fill('<span class="blank"></span>'));
+  for (let date = 1; date <= month.length; date++) {
+    const key = `${month.key}-${String(date).padStart(2, "0")}`;
+    if (key < first || key > last) items.push(`<span class="outside" title="${tr("Outside archive dates")}">${date}</span>`);
+    else items.push(`<button type="button" class="${days.has(key) ? "reported-day" : "missing-day"}" data-day="${key}" aria-label="${days.has(key) ? tr("Reported") : tr("Missing")} ${day(key)}">${date}</button>`);
+  }
+  $("calendar-grid").innerHTML = `<div class="month-days month-detail">${items.join("")}</div>`;
+  $("calendar-grid").querySelectorAll("[data-day]").forEach((button) => {
+    button.onclick = () => {
+      const start = button.dataset.day + "T00:00";
+      openArchiveWindow("overview", start, iso(time(start) + dayLength), null);
+    };
+  });
   icons();
+}
+
+function wireArchiveImport() {
+  const form = $("archive-import-form");
+  const picker = $("archive-file");
+  const verify = $("archive-verify");
+  const appendButton = $("archive-append");
+  const preview = $("archive-import-preview");
+  const status = $("archive-import-status");
+  let verifiedFile = null;
+  let pending = false;
+
+  function showStatus(message, error = false) {
+    status.textContent = message;
+    status.dataset.error = String(error);
+  }
+
+  picker.onchange = () => {
+    verifiedFile = null;
+    preview.hidden = true;
+    showStatus("");
+  };
+
+  async function submit(action) {
+    const file = picker.files[0];
+    if (pending || !file || (action === "append" && file !== verifiedFile)) return;
+    if (file.size > 32 * 1024 * 1024) {
+      showStatus("The upload exceeds the 32 MiB limit.", true);
+      return;
+    }
+    pending = true;
+    picker.disabled = verify.disabled = appendButton.disabled = true;
+    preview.hidden = true;
+    showStatus(action === "verify" ? "Verifying the file…" : "Adding reports…");
+    const body = new FormData();
+    body.set("archive", file);
+    try {
+      const response = await fetch(`/api/import/${action}`, {
+        method: "POST",
+        body,
+        headers: { "X-Archive-Import": "1" },
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "The import request failed.");
+      if (action === "verify") {
+        verifiedFile = file;
+        const report = data.preview;
+        const metrics = [
+          ["Report dates", `${day(report.from)} – ${day(report.to)}`],
+          ["Daily reports", number(report.reports)],
+          ["Input rows", number(report.rows)],
+          ["Recorded events", number(report.events)],
+          ["Unmapped start", number(report.unmapped)],
+          ["GPS flags", number(report.gps_flags)],
+          ["Other categories excluded", number(report.other_category)],
+        ];
+        $("archive-import-metrics").innerHTML = metrics.map(([label, value]) =>
+          `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
+        preview.hidden = false;
+        showStatus("Schema verified. Review the counts before appending.");
+        appendButton.disabled = false;
+        appendButton.focus();
+      } else {
+        verifiedFile = null;
+        form.reset();
+        state.meta = data.metadata;
+        state.forecast = null;
+        $("forecast-content").hidden = true;
+        setDatasetLabel();
+        state.qualityMonth = data.preview.to.slice(0, 7);
+        if (state.activeRange) setRange(...preset(state.activeRange), state.activeRange, false);
+        if (state.view === "quality") renderQuality();
+        else refreshActive();
+        showStatus("Reports added. The calendar and archive totals are updated.");
+      }
+    } catch (error) {
+      verifiedFile = null;
+      showStatus(error.message, true);
+    } finally {
+      pending = false;
+      picker.disabled = verify.disabled = false;
+      appendButton.disabled = !verifiedFile;
+    }
+  }
+
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    void submit("verify");
+  };
+  appendButton.onclick = () => void submit("append");
 }
 
 async function loadForecast() {
@@ -1275,8 +1428,12 @@ function renderForecast() {
   const data = state.forecast;
   if (!data) return;
   $("forecast-content").hidden = false;
+  const forecastDate = day(data.forecast_day);
+  const lastReport = day(data.last_report);
   $("forecast-status").innerHTML =
-    `<i data-lucide="history"></i><span><b>Historical forecast</b> · Reports through ${day(data.last_report)} predict logged signal drops for ${day(data.forecast_day)}.</span>`;
+    `<i data-lucide="history"></i><span><b>${tr("Historical forecast")}</b> · ${state.locale === "fr"
+      ? `Prévision du ${forecastDate} à partir des rapports reçus jusqu’au ${lastReport}.`
+      : `Forecast for ${forecastDate} using reports through ${lastReport}.`}</span>`;
   $("forecast-caption").textContent = data.predictions.length
     ? `${day(data.forecast_day)} · ${data.zone_count} areas`
     : "Seven consecutive reports are required before issuing a prediction.";
@@ -1284,6 +1441,10 @@ function renderForecast() {
     state.forecastMap = mapObject("forecast-map");
     resetExtent(state.forecastMap);
     state.forecastLayer = L.layerGroup().addTo(state.forecastMap);
+    new ResizeObserver(([entry]) => {
+      if (entry.contentRect.width && entry.contentRect.height)
+        state.forecastMap.invalidateSize({ pan: false, debounceMoveend: true });
+    }).observe($("forecast-map"));
   }
   const metric = $("forecast-metric").value;
   const sorted = [...data.predictions].sort(
@@ -1298,13 +1459,15 @@ function renderForecast() {
       )
     ];
   const unit = metric === "events" ? "starts" : "minutes";
+  const displayUnit = tr(unit);
   const picker = $("forecast-area");
   picker.replaceChildren(...sorted.map((cell, index) =>
-    new Option(`${index + 1}. ${areaName(cell)} (${cell.lat.toFixed(2)}, ${cell.lon.toFixed(2)})`,cell.cell)
+    new Option(`${index + 1}. ${areaName(cell)}`, cell.cell)
   ));
   picker.disabled = !sorted.length;
   const forecastShapes = new Map();
   const inspect = (cell, pan = true) => {
+    if (!cell) return;
     state.forecastCell = cell.cell;
     picker.value = cell.cell;
     const item = cell[metric];
@@ -1314,8 +1477,13 @@ function renderForecast() {
         color: id === cell.cell ? "#fffbe2" : "#b6cda7",
       });
     $("prediction-detail").hidden = false;
+    const estimate = `<strong>${number(item.value)} ${displayUnit}</strong>`;
+    const interval = `${number(item.low)}–${number(item.high)} ${displayUnit}`;
+    const sentence = state.locale === "fr"
+      ? `Le ${day(data.forecast_day)} · ${estimate}. Intervalle de prévision à 90 % : ${interval}.`
+      : `${day(data.forecast_day)} · ${estimate}. 90% prediction interval: ${interval}.`;
     $("prediction-detail").innerHTML =
-      `<b>${esc(areaName(cell))}</b><p>On ${day(data.forecast_day)}, the estimate is <strong>${number(item.value)} ${metric === "events" ? "recorded starts" : "event minutes"}</strong>. The 90% prediction range is ${number(item.low)} to ${number(item.high)} ${unit}.</p><span class="soft-label">${esc(modelNames[data.metrics[metric].deployed])}</span>`;
+      `<b>${esc(areaName(cell))}</b><p>${sentence}</p><span class="soft-label">${esc(modelNames[data.metrics[metric].deployed])}</span>`;
     const history = document.createElement("button");
     history.className = "secondary";
     history.textContent = "Inspect previous 7 days";
@@ -1331,9 +1499,19 @@ function renderForecast() {
         "aria-pressed",
         String(button.dataset.prediction === cell.cell),
       );
+    if (state.forecastMarker) state.forecastMap.removeLayer(state.forecastMarker);
+    state.forecastMarker = L.marker([cell.lat, cell.lon], {
+      icon: L.divIcon({
+        className: "forecast-focus-marker",
+        html: `<span class="forecast-focus-dot"></span><span class="forecast-focus-label">${tr("Selected area")}</span>`,
+        iconSize: [1, 1],
+        iconAnchor: [0, 0],
+      }),
+      zIndexOffset: 1000,
+    }).addTo(state.forecastMap);
     if (pan)
-      state.forecastMap.panTo([cell.lat, cell.lon], {
-        animate: !reducedMotion.matches,
+      state.forecastMap.fitBounds(cell.boundary, {
+        padding: [55, 55], maxZoom: 7, animate: !reducedMotion.matches,
       });
   };
   picker.onchange = () => inspect(sorted.find(cell => cell.cell === picker.value));
@@ -1346,7 +1524,7 @@ function renderForecast() {
       fillOpacity: 0.87,
     })
       .bindTooltip(
-        `${esc(areaName(cell))}<br>${number(cell[metric].value)} forecast ${unit}`,
+        `${esc(areaName(cell))}<br>${tr("Forecast")} · ${number(cell[metric].value)} ${displayUnit}`,
       )
       .on("click", () => inspect(cell))
       .addTo(state.forecastLayer);
@@ -1357,7 +1535,7 @@ function renderForecast() {
         .slice(0, 7)
         .map(
           (cell) =>
-            `<button class="hotspot" data-prediction="${cell.cell}"><span class="rank" style="background:${shade(cell[metric].value)}"></span><span><b>${esc(areaName(cell))}</b><small>${number(cell[metric].low)}–${number(cell[metric].high)} interval</small></span><span class="rank-value"><b>${number(cell[metric].value)}</b><small>${unit}</small></span></button>`,
+            `<button class="hotspot" data-prediction="${cell.cell}"><span class="rank" style="background:${shade(cell[metric].value)}"></span><span><b>${esc(areaName(cell))}</b><small>${tr("90% interval")} · ${number(cell[metric].low)}–${number(cell[metric].high)}</small></span><span class="rank-value"><b>${number(cell[metric].value)}</b><small>${displayUnit}</small></span></button>`,
         )
         .join("")
     : '<p class="empty">A forecast was withheld because the required history was incomplete.</p>';
@@ -1435,13 +1613,71 @@ function drawBacktest() {
   );
 }
 
+function applyTheme() {
+  document.documentElement.dataset.theme = state.theme;
+  $("theme-toggle").querySelector("span").textContent = state.theme === "dark" ? "Light mode" : "Dark mode";
+  $("theme-toggle").setAttribute("aria-pressed", String(state.theme === "dark"));
+  drawTimeline();
+  drawBacktest();
+}
+
+function applyLanguage() {
+  updateFormatters();
+  setLocale(state.locale);
+  $("language-toggle").textContent = state.locale === "fr" ? "EN" : "FR";
+  $("language-toggle").setAttribute("aria-label", state.locale === "fr" ? "Switch to English" : "Passer en français");
+  document.title = state.locale === "fr" ? "Observatoire GSM ATS — HAICK 2026" : "ATS GSM Observatory — HAICK 2026";
+  state.areaNames?.clear();
+  if (state.meta) {
+    setDatasetLabel();
+    updatePeriodLabel();
+    if (state.view === "overview") { loadSummary(); loadMap(); }
+    if (state.view === "events") loadEvents();
+    if (state.view === "quality") renderQuality();
+    if (state.view === "forecast") renderForecast();
+  }
+  translateDom();
+}
+
+function setDatasetLabel() {
+  const { dataset, days } = state.meta;
+  $("dataset-name").textContent = dataset === "demo"
+    ? tr("Synthetic demo dataset")
+    : `${tr("Private fleet archive")} · ${day(days[0])} – ${day(days.at(-1))}`;
+}
+
 function wire() {
+  wireArchiveImport();
+  $("language-toggle").onclick = () => {
+    state.locale = state.locale === "fr" ? "en" : "fr";
+    localStorage.setItem("ats-locale", state.locale);
+    applyLanguage();
+  };
+  $("theme-toggle").onclick = () => {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("ats-theme", state.theme);
+    applyTheme();
+  };
   window.addEventListener("hashchange", () => {
     if (state.meta && history.state?.archiveWindow)
       restoreWindow(history.state.archiveWindow);
     navigate(location.hash.slice(1));
   });
   $("return-window").onclick = () => history.back();
+
+  const topbar = document.querySelector(".topbar");
+  let previousScroll = window.scrollY;
+  window.addEventListener("scroll", () => {
+    const currentScroll = Math.max(0, window.scrollY);
+    if (currentScroll < 150 || currentScroll < previousScroll - 6) {
+      topbar.classList.remove("is-tucked");
+    } else if (currentScroll > previousScroll + 6) {
+      topbar.classList.add("is-tucked");
+    } else {
+      return;
+    }
+    previousScroll = currentScroll;
+  }, { passive: true });
 
   if (!reducedMotion.matches && "IntersectionObserver" in window) {
     const reveal = new IntersectionObserver(
@@ -1493,13 +1729,17 @@ function wire() {
   };
   $("compare-form").onsubmit = (event) => {
     event.preventDefault();
+    const invalidComparison = (message) => {
+      $("comparison-error").textContent = message;
+      $("comparison-error").hidden = false;
+    };
     if (time($("compare-from").value) >= time($("compare-to").value))
-      return showError("The comparison end must come after its start.");
+      return invalidComparison("The comparison end must come after its start.");
     if (
       time($("compare-to").value) - time($("compare-from").value) >
       1100 * dayLength
     )
-      return showError("Choose a comparison of 1,100 days or fewer.");
+      return invalidComparison("Choose a comparison of 1,100 days or fewer.");
     state.compare = {
       start: $("compare-from").value,
       end: $("compare-to").value,
@@ -1508,7 +1748,12 @@ function wire() {
     syncComparison();
     refreshActive();
   };
-  $("method").onclick = () => $("method-dialog").showModal();
+  $("compare-previous").onclick = () => {
+    state.compare = previousPeriod();
+    state.autoCompare = true;
+    syncComparison();
+    refreshActive();
+  };
   $("model-disclosure").addEventListener("toggle", drawBacktest);
   document
     .querySelectorAll(".close-dialog")
@@ -1519,7 +1764,6 @@ function wire() {
     if (state.map) resetExtent(state.map);
   };
   $("hotspot-sort").onchange = renderHotspots;
-  $("timeline-metric").onchange = drawTimeline;
   $("clear-event-cell").onclick = clearCell;
   for (const id of ["event-kind", "event-sort"])
     $(id).onchange = () => {
@@ -1572,6 +1816,10 @@ function wire() {
     drawTimeline();
   };
   timeline.onpointerleave = () => ($("chart-tip").hidden = true);
+  $("compare-timeline").onpointermove = (event) => {
+    if (state.comparePlot) state.compareTooltip(chartIndex(event, state.comparePlot), event);
+  };
+  $("compare-timeline").onpointerleave = () => ($("compare-chart-tip").hidden = true);
   $("backtest").onpointermove = (event) => {
     if (!state.backPlot) return;
     const item = state.forecast.backtest[chartIndex(event, state.backPlot)];
@@ -1583,20 +1831,37 @@ function wire() {
   };
   $("backtest").onpointerleave = () => ($("backtest-tip").hidden = true);
   new ResizeObserver(() => drawTimeline()).observe(timeline.parentElement);
+  new ResizeObserver(() => drawTimeline()).observe($("compare-timeline").parentElement);
   new ResizeObserver(() => drawBacktest()).observe($("backtest").parentElement);
 }
 
 async function initialize() {
   wire();
   icons();
+  applyTheme();
+  applyLanguage();
+  observeTranslations();
   try {
     state.meta = await api("meta");
-    $("dataset-name").textContent =
-      state.meta.dataset === "demo"
-        ? "Synthetic demo dataset"
-        : `Private fleet archive | ${day(state.meta.days[0])} – ${day(state.meta.days.at(-1))}`;
-    const geo = await earth;
+    const canImport = state.meta.imports_enabled &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+    $("archive-import-form").hidden = !canImport;
+    $("archive-import-disabled").hidden = canImport;
+    setDatasetLabel();
+    const [geo, wilayas] = await Promise.all([earth, wilayaData]);
     state.places = geo?.places || [];
+    state.wilayas = (wilayas?.features || []).map((feature) => {
+      const polygons = feature.geometry.type === "Polygon"
+        ? [feature.geometry.coordinates]
+        : feature.geometry.coordinates;
+      const points = polygons.flat(2);
+      return {
+        name: feature.properties.name,
+        polygons,
+        bbox: [Math.min(...points.map((p) => p[0])), Math.min(...points.map((p) => p[1])),
+          Math.max(...points.map((p) => p[0])), Math.max(...points.map((p) => p[1]))],
+      };
+    });
     state.map = mapObject("map");
     state.mapLayer = L.layerGroup().addTo(state.map);
     new ResizeObserver(() => {
@@ -1632,4 +1897,6 @@ async function initialize() {
   }
 }
 
-initialize();
+export function startDashboard() {
+  initialize();
+}
