@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f6f5ee" />
+    <title>Signal Atlas — GSM signal observatory</title>
+    <link rel="icon" href="data:," />
+    <link
+      rel="preload"
+      href="/static/vendor/newsreader.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/static/vendor/geist-mono.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link rel="stylesheet" href="/static/vendor/leaflet.css" />
+    <link rel="stylesheet" href="/static/styles.css" />
+    <script defer src="/static/vendor/leaflet.js"></script>
+    <script defer src="/static/vendor/lucide.js"></script>
+    <script defer src="/static/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#overview" aria-label="Signal Atlas overview">
+          <span class="atlas-mark" aria-hidden="true"
+            ><i></i><i></i><i></i
+          ></span>
+          <span>Signal Atlas</span>
+        </a>
+        <nav aria-label="Workspace">
+          <a href="#overview" data-view="overview" aria-current="page"
+            ><i data-lucide="map"></i><span>Overview</span></a
+          >
+          <a href="#events" data-view="events"
+            ><i data-lucide="list-filter"></i><span>Events</span></a
+          >
+          <a href="#forecast" data-view="forecast"
+            ><i data-lucide="chart-no-axes-combined"></i
+            ><span>Forecasts</span></a
+          >
+          <a href="#quality" data-view="quality"
+            ><i data-lucide="scan-eye"></i><span>Data quality</span></a
+          >
+        </nav>
+        <button
+          id="method"
+          class="help-button"
+          type="button"
+          aria-label="How to read the dashboard"
+        >
+          <i data-lucide="circle-help"></i><span>How to read</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <header class="page-header">
+        <div>
+          <h1 id="page-title">Signal overview</h1>
+          <p id="page-description">
+            Recorded GSM drops below 30% across the fleet.
+          </p>
+        </div>
+        <div class="header-status">
+          <i data-lucide="database"></i>
+          <span
+            ><b>Source archive</b
+            ><span id="dataset-name" role="status">Loading archive…</span></span
+          >
+        </div>
+      </header>
+      <div id="global-error" class="notice danger" role="alert" hidden></div>
+
+      <section
+        id="filters"
+        class="filter-panel"
+        aria-label="Date and comparison controls"
+      >
+        <button
+          id="return-window"
+          type="button"
+          class="secondary"
+          hidden
+        ></button>
+        <div class="period-control">
+          <span class="field-label">Viewing period</span>
+          <strong id="period-label">Loading dates…</strong>
+        </div>
+        <div class="quick-filters" role="group" aria-label="Historical periods">
+          <button data-range="1" aria-pressed="false">Last hour</button>
+          <button data-range="7" aria-pressed="false">7 days</button>
+          <button data-range="30" class="active" aria-pressed="true">
+            30 days
+          </button>
+          <button data-range="all" aria-pressed="false">All time</button>
+        </div>
+        <div class="filter-actions">
+          <button
+            id="custom-toggle"
+            class="secondary"
+            type="button"
+            aria-controls="date-form"
+            aria-expanded="false"
+          >
+            <i data-lucide="calendar-range"></i> Custom
+          </button>
+          <button
+            id="compare-toggle"
+            class="secondary compare-btn"
+            type="button"
+            aria-controls="compare-form"
+            aria-expanded="false"
+          >
+            <i data-lucide="columns-2"></i>
+            <span id="compare-label">Compare periods</span>
+          </button>
+        </div>
+        <form id="date-form" class="filter-form" hidden>
+          <label
+            ><span>FROM</span
+            ><input name="from" id="from" type="datetime-local" required
+          /></label>
+          <label
+            ><span>TO <span class="exclusive">(exclusive)</span></span
+            ><input name="to" id="to" type="datetime-local" required
+          /></label>
+          <button class="primary" type="submit">
+            <i data-lucide="sliders-horizontal"></i> Apply
+          </button>
+        </form>
+        <form id="compare-form" class="compare-form" hidden>
+          <p class="control-note" id="compare-hint"></p>
+          <label
+            ><span>COMPARE FROM</span
+            ><input id="compare-from" type="datetime-local" required
+          /></label>
+          <label
+            ><span>COMPARE TO</span
+            ><input id="compare-to" type="datetime-local" required
+          /></label>
+          <button class="secondary" type="submit">Apply comparison</button>
+        </form>
+      </section>
+
+      <section
+        id="view-overview"
+        class="view"
+        aria-label="Map and historical overview"
+      >
+        <section
+          id="period-comparison"
+          class="period-results"
+          aria-label="Period comparison"
+          aria-live="polite"
+          hidden
+        ></section>
+        <div class="map-grid overview-grid">
+          <article class="panel map-panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Signal drop map</h2>
+              </div>
+              <span id="resolution" class="soft-label"
+                >Event start locations</span
+              >
+            </div>
+            <div class="map-shell">
+              <div
+                id="map"
+                class="map"
+                aria-label="Interactive H3 map of GSM events"
+              ></div>
+              <span class="north-arrow" aria-label="North is up">N</span>
+              <div class="map-controls">
+                <button
+                  id="fit-map"
+                  title="Reset map extent"
+                  aria-label="Reset map extent"
+                >
+                  <i data-lucide="locate-fixed"></i>
+                </button>
+              </div>
+              <div
+                id="map-notice"
+                class="map-notice"
+                role="status"
+                data-loading="true"
+              >
+                Loading map…
+              </div>
+            </div>
+            <div class="map-key">
+              <span
+                ><i class="legend-shades"></i> Event count
+                <b id="count-scale">Log scale</b></span
+              ><span
+                ><i class="legend-stroke"></i> Mean event time
+                <b>thicker = longer</b></span
+              ><span><i class="legend-dotted"></i> Fewer than 5 events</span
+              ><span id="map-compare-key" hidden
+                ><i class="legend-compare"></i> Comparison only</span
+              >
+            </div>
+            <div class="map-footer">
+              <i data-lucide="info"></i
+              ><span
+                >Blank areas have no recorded drops. Signal and fleet activity
+                there are unknown.</span
+              >
+            </div>
+          </article>
+
+          <article class="panel hotspot-panel">
+            <div class="panel-heading">
+              <div>
+                <h2>Area index</h2>
+                <p id="area-instruction">
+                  Select an area to inspect its events.
+                </p>
+              </div>
+              <select id="hotspot-sort" aria-label="Rank hotspots by">
+                <option value="count">Most events first</option>
+                <option value="seconds">Most total time</option>
+                <option value="mean">Longest average</option>
+              </select>
+            </div>
+            <div id="hotspots" class="hotspot-list" aria-live="polite">
+              <p class="empty">Loading hotspots…</p>
+            </div>
+            <div id="selected-cell" class="selection" hidden></div>
+          </article>
+        </div>
+
+        <div
+          class="metrics-strip"
+          aria-label="Selected period summary"
+          aria-busy="true"
+          id="overview-metrics"
+        >
+          <div class="metric">
+            <div class="metric-label">
+              <i data-lucide="activity"></i>Recorded events
+            </div>
+            <strong id="kpi-count">—</strong
+            ><span id="kpi-count-note" hidden></span>
+          </div>
+          <div class="metric">
+            <div class="metric-label">
+              <i data-lucide="clock-3"></i>Total event time
+            </div>
+            <strong id="kpi-time">—</strong>
+          </div>
+          <div class="metric">
+            <div class="metric-label">
+              <i data-lucide="map-pin"></i>Mappable events
+            </div>
+            <strong id="kpi-mapped">—</strong
+            ><span id="kpi-mapped-note" class="sr-only"></span>
+          </div>
+          <div class="metric">
+            <div class="metric-label">
+              <i data-lucide="calendar-days"></i>Reported days
+            </div>
+            <strong id="kpi-days">—</strong>
+          </div>
+        </div>
+        <article class="panel timeline-panel" data-scroll-reveal>
+          <div class="panel-heading">
+            <div>
+              <h2>Activity over time</h2>
+              <p id="timeline-caption">
+                Drag across the timeline to zoom into a period.
+              </p>
+            </div>
+            <select id="timeline-metric" aria-label="Timeline metric">
+              <option value="count">Event starts</option>
+              <option value="seconds">Event time</option>
+            </select>
+          </div>
+          <div class="chart-legend">
+            <span><i></i> Selected period</span
+            ><span id="compare-key" hidden><i></i> Comparison</span
+            ><span><i></i> Missing or partial report days</span>
+          </div>
+          <div class="chart-wrap">
+            <canvas
+              id="timeline"
+              role="img"
+              aria-label="Historical activity chart. Date inputs provide keyboard access to time filtering."
+            ></canvas>
+            <div id="chart-tip" class="chart-tip" hidden></div>
+          </div>
+        </article>
+        <details class="panel disclosure rhythm-panel" data-scroll-reveal>
+          <summary>
+            Day-of-week patterns<i data-lucide="chevron-down"></i>
+          </summary>
+          <p class="disclosure-note">Average event starts per reported day.</p>
+          <div id="weekly-profile" class="weekly-profile"></div>
+        </details>
+      </section>
+
+      <section id="view-events" class="view" aria-label="Event explorer" hidden>
+        <article class="panel event-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>Recorded intervals</h2>
+              <p id="event-caption">
+                Inspect endpoints, event duration and data-quality flags.
+              </p>
+            </div>
+            <button id="clear-event-cell" class="secondary" hidden>
+              <i data-lucide="x"></i> Clear area
+            </button>
+          </div>
+          <div class="event-tools">
+            <label
+              >Type
+              <select id="event-kind">
+                <option value="all">All recorded events</option>
+                <option value="moving">Moving signal drops</option>
+                <option value="nearby">Nearby endpoints</option>
+                <option value="gps">GPS flags</option>
+                <option value="duration">Duration mismatches</option>
+              </select></label
+            ><label
+              >Sort
+              <select id="event-sort">
+                <option value="longest">Longest in window</option>
+                <option value="newest">Most recent start</option>
+              </select></label
+            >
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Event</th>
+                  <th>Start → End</th>
+                  <th>Full duration</th>
+                  <th>In window</th>
+                  <th>Endpoint gap</th>
+                  <th>Interpretation</th>
+                  <th><span class="sr-only">Details</span></th>
+                </tr>
+              </thead>
+              <tbody id="events-body"></tbody>
+            </table>
+          </div>
+          <div class="pagination">
+            <span id="event-page">Page 1</span
+            ><button id="prev-events" class="secondary">Previous</button
+            ><button id="next-events" class="secondary">Next</button>
+          </div>
+        </article>
+      </section>
+
+      <section
+        id="view-forecast"
+        class="view"
+        aria-label="Forecasts and anomaly detection"
+        hidden
+      >
+        <div id="forecast-status" class="notice">
+          <i data-lucide="brain-circuit"></i><span>Loading model results…</span>
+        </div>
+        <div id="forecast-content" hidden>
+          <details class="panel disclosure forecast-guide">
+            <summary>
+              How this forecast works<i data-lucide="chevron-down"></i>
+            </summary>
+            <p class="disclosure-note">
+              Each area gets two estimates for the day after the last report:
+              how many drops will start, and how many minutes of weak signal the
+              fleet will log. The model uses earlier days, weekly patterns and
+              location. The range is calibrated on past errors with a target of
+              90% coverage. Select an area to see its estimate or inspect its
+              previous seven days. Open the accuracy section to see how the
+              forecast performed against simple baselines on later dates.
+            </p>
+          </details>
+          <div class="map-grid forecast-grid">
+            <article class="panel map-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>Next-day hotspot forecast</h2>
+                  <p id="forecast-caption"></p>
+                </div>
+                <select id="forecast-metric" aria-label="Forecast metric">
+                  <option value="events">Event starts</option>
+                  <option value="minutes">Event minutes</option>
+                </select>
+              </div>
+              <div
+                id="forecast-map"
+                class="map forecast-map"
+                aria-label="Map of forecasted events by area"
+              ></div>
+              <div class="map-footer">
+                <i data-lucide="info"></i>Forecasts refer to future recorded
+                events in the modeled areas.
+              </div>
+            </article>
+            <article class="panel hotspot-panel">
+              <div class="panel-heading">
+                <div>
+                  <h2>Forecast by area</h2>
+                  <p>
+                    Select an area for its estimate, range and recent history.
+                  </p>
+                </div>
+                <i data-lucide="chart-no-axes-combined" class="panel-icon"></i>
+              </div>
+              <label class="forecast-area-picker">Choose a modeled area
+                <select id="forecast-area"></select>
+              </label>
+              <div
+                id="prediction-detail"
+                class="selection"
+                aria-live="polite"
+                hidden
+              ></div>
+              <div id="forecast-list" class="hotspot-list"></div>
+            </article>
+          </div>
+          <details
+            class="panel disclosure timeline-panel"
+            id="model-disclosure"
+          >
+            <summary>
+              How accurate was the forecast?<i data-lucide="chevron-down"></i>
+            </summary>
+            <p id="backtest-caption" class="disclosure-note"></p>
+            <div id="model-scorecards" class="scorecard-grid"></div>
+            <div class="chart-legend">
+              <span><i></i> Observed starts</span
+              ><span><i></i> Predicted starts</span>
+            </div>
+            <div class="chart-wrap">
+              <canvas
+                id="backtest"
+                role="img"
+                aria-label="Observed and predicted event starts in the held-out period"
+              ></canvas>
+              <div id="backtest-tip" class="chart-tip" hidden></div>
+            </div>
+          </details>
+          <details class="panel disclosure anomalies">
+            <summary>
+              Unusual increases in the archive<i data-lucide="chevron-down"></i>
+            </summary>
+            <p class="disclosure-note">
+              Select an area to inspect the events behind the increase.
+            </p>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Report date</th>
+                    <th>Area</th>
+                    <th>Metric</th>
+                    <th>Observed</th>
+                    <th>Reference</th>
+                    <th>Deviation</th>
+                  </tr>
+                </thead>
+                <tbody id="anomaly-body"></tbody>
+              </table>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section
+        id="view-quality"
+        class="view"
+        aria-label="Data quality and report availability"
+        hidden
+      >
+        <div
+          id="quality-metrics"
+          class="metrics-strip"
+          aria-label="Archive quality summary"
+        ></div>
+        <article class="panel calendar-panel">
+          <div class="panel-heading">
+            <div>
+              <h2>Report availability</h2>
+              <p>
+                Choose a date for archive-wide hourly activity. Outlined dates
+                within the archive have no supplied report.
+              </p>
+            </div>
+            <span class="soft-label"
+              ><span class="signal-dot"></span> Report supplied</span
+            >
+          </div>
+          <div id="calendar-grid" class="calendar-grid"></div>
+        </article>
+        <details class="panel disclosure definitions">
+          <summary>
+            Cleaning rules and counts<i data-lucide="chevron-down"></i>
+          </summary>
+          <div
+            id="quality-diagnostics"
+            class="metrics-strip"
+            aria-label="Additional archive checks"
+          ></div>
+          <div class="definition-grid">
+            <div>
+              <h3>Missing or invalid coordinates</h3>
+              <p>
+                Coordinates must be finite, within geographic bounds and away
+                from the 0,0 placeholder. Events with a missing start stay in
+                the timeline and stay off the map.
+              </p>
+            </div>
+            <div>
+              <h3>Possible GPS drift</h3>
+              <p>
+                A gap of at least 500 m that implies more than 140 km/h, or zero
+                elapsed time, is flagged. Review these endpoints before drawing
+                a mobility conclusion.
+              </p>
+            </div>
+            <div>
+              <h3>Durations</h3>
+              <p>
+                Elapsed time uses the start and end timestamps. A difference
+                from the supplied duration greater than 60 seconds and 10% is
+                flagged.
+              </p>
+            </div>
+            <div>
+              <h3>Sampling uncertainty</h3>
+              <p>
+                Only signal below 30% is recorded. An unobserved cell and a cell
+                without weak-signal events can look identical. The map outlines
+                sparse cells with fewer than five events.
+              </p>
+            </div>
+          </div>
+        </details>
+      </section>
+
+      <footer class="page-footer">
+        <span>Signal Atlas · HAICK 2026</span
+        ><span>Source clock · dates as recorded</span>
+      </footer>
+    </main>
+
+    <dialog id="detail-dialog" aria-labelledby="detail-title">
+      <div class="dialog-head">
+        <div>
+          <span class="eyebrow">EVENT INSPECTION</span>
+          <h2 id="detail-title">Recorded interval</h2>
+        </div>
+        <button
+          class="close-dialog icon-button"
+          aria-label="Close event details"
+        >
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div id="detail-info"></div>
+      <div
+        id="detail-map"
+        class="map detail-map"
+        aria-label="Start and end locations of selected event"
+      ></div>
+      <p class="dialog-foot">
+        The connection joins the recorded endpoints. Actual travel between them
+        is unknown.
+      </p>
+    </dialog>
+    <dialog id="method-dialog" aria-labelledby="method-title">
+      <div class="dialog-head">
+        <div>
+          <span class="eyebrow">DOCUMENTATION</span>
+          <h2 id="method-title">How to read Signal Atlas</h2>
+        </div>
+        <button class="close-dialog icon-button" aria-label="Close methodology">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div class="method-copy">
+        <h3>Map and time</h3>
+        <p>
+          Cells use each event’s starting point. Fill shows event frequency and
+          outline width shows average time in the selected window. Event-time
+          totals sum intervals and can overlap across vehicles. The timeline
+          counts starts and divides time across every hour or day touched. A
+          drop from 23:55 to 00:10 adds one start, five minutes to the first day
+          and ten to the next. Zoom for smaller cells. Choose an area, compare
+          periods, then open its events to inspect the endpoints.
+        </p>
+        <h3>Scope and uncertainty</h3>
+        <p>
+          The fleet archive only logs signal below 30%. Blank areas and missing
+          report dates have different meanings. A blank cell can mean healthy
+          signal or no fleet visit. A missing calendar date means no daily file
+          was supplied. Busier routes can generate more events even if signal
+          conditions are unchanged. Dates use the original reporting clock and
+          the end of each selected period is exclusive. GPS flags and sparse
+          samples deserve manual review.
+        </p>
+        <h3>Reading an event</h3>
+        <p>
+          Valid endpoints at least 300 m apart suggest movement. Closer
+          endpoints suggest a local drop, but the vehicle could have moved and
+          returned. Review duration and GPS flags before assigning a cause.
+        </p>
+        <h3>Forecasting</h3>
+        <p>
+          The next-day model targets logs in a fixed set of historically active
+          H3 cells. Models use trailing values and calendar features. A
+          chronological validation split chooses between gradient boosting and
+          three simple baselines. A separate calibration split estimates
+          uncertainty and a held-out split measures performance. Open Forecasts
+          for the predicted date, 90% interval, model and baseline errors, and
+          records behind unusual increases. MAE is the average absolute error
+          per area per day. Smaller values indicate more accurate forecasts.
+        </p>
+        <details class="challenge-guide">
+          <summary>Competition requirements and submission</summary>
+          <p>
+            HAICK 2026 awards up to 35 points for visual encoding (map fill,
+            outlines and numeric tooltips), 30 for history (hourly drill-down,
+            period comparison and weekday patterns), 20 for sampling bias
+            (sparse cells, missing reports and GPS flags), and 15 for operator
+            interaction (linked areas and event inspection). Forecasting and
+            anomaly detection can earn up to 10 additional points.
+          </p>
+          <p>
+            The team leader submits one Kaggle Writeup titled with the official
+            team name in the Spatio-Temporal GSM Data Visualization track. Add
+            team members as collaborators (four people maximum, including the
+            leader), upload a cover image and put the public GitHub URL in both
+            Project Links and the body.
+          </p>
+          <p>
+            The public repository must contain dashboard code, run instructions,
+            preprocessing code and a methodology report by the official
+            deadline. The jury ignores later pushes. The fleet archive is
+            confidential to participants. Use synthetic data for a public
+            preview.
+          </p>
+          <p>
+            The jury scores a five-minute live demonstration followed by two to
+            three minutes of questions. See the
+            <a
+              href="https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview"
+              target="_blank"
+              rel="noopener"
+              >official brief</a
+            >
+            and
+            <a
+              href="https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules"
+              target="_blank"
+              rel="noopener"
+              >competition rules</a
+            >.
+          </p>
+          <p>
+            <a href="/methodology" target="_blank" rel="noopener"
+              >Read the methodology report</a
+            >
+            &middot;
+            <a href="/run-guide" target="_blank" rel="noopener"
+              >Local setup and synthetic demo</a
+            >
+          </p>
+        </details>
+      </div>
+    </dialog>
+  </body>
+</html>
