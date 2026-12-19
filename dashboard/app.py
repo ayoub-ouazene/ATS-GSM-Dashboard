@@ -18,22 +18,30 @@ SITE = HOSTED / 'site'
 app = create_app(HOSTED / 'demo.duckdb', documents=HOSTED)
 
 
-@lru_cache(maxsize=1)
-def page_policy():
+@lru_cache(maxsize=2)
+def page_policy(filename, *, same_origin_frame=False):
     # Permit only the inline bootstrap scripts emitted by the Next.js export.
-    html = (SITE / 'index.html').read_text(encoding='utf-8')
+    html = (SITE / filename).read_text(encoding='utf-8')
     scripts = re.findall(r'<script\b[^>]*>(.*?)</script>', html, re.DOTALL)
     hashes = ' '.join(f"'sha256-{b64encode(sha256(script.encode()).digest()).decode()}'"
                       for script in scripts if script)
+    ancestors = 'self' if same_origin_frame else 'none'
     return (f"default-src 'self'; script-src 'self' {hashes}; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-            "object-src 'none'; frame-ancestors 'none'")
+            f"object-src 'none'; frame-src 'self'; frame-ancestors '{ancestors}'")
 
 
 @app.get('/')
 def dashboard():
     response = send_from_directory(SITE, 'index.html')
-    response.headers['Content-Security-Policy'] = page_policy()
+    response.headers['Content-Security-Policy'] = page_policy('index.html', same_origin_frame=True)
+    return response
+
+
+@app.get('/presentation')
+def presentation():
+    response = send_from_directory(SITE, 'presentation.html')
+    response.headers['Content-Security-Policy'] = page_policy('presentation.html')
     return response
 
 

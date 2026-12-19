@@ -34,7 +34,8 @@ def main():
     output = ROOT / 'out'
     site = hosted / 'site'
     shutil.copytree(output / '_next', site / '_next', dirs_exist_ok=True)
-    shutil.copyfile(output / 'index.html', site / 'index.html')
+    for page in ('index.html', 'presentation.html'):
+        shutil.copyfile(output / page, site / page)
 
 
 if __name__ == '__main__':

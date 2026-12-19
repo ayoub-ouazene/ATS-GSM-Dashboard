@@ -2,21 +2,25 @@
 
 **HAICK 2026 Spatio-Temporal GSM Data Visualization Challenge**
 
-Unified data audit, methodology, interface design, model evaluation, and demonstration guide.
+Official archive audit, preprocessing methodology, dashboard design, and model evaluation.
 
-[Setup and run commands](README.md) · [Implementation](dashboard/)
+[Live synthetic demo](https://ats-gsm-dashboard.vercel.app) · [Reproduction guide](README.md) · [Source code](dashboard/)
+
+[Archive audit](#3-archive-audit-and-observations) · [Cleaning and aggregation](#4-data-cleaning-preprocessing-and-aggregation) · [Forecast results](#7-forecasting-design-validation-and-results) · [Evaluation guide](#10-evaluation-guide)
 
 ## Executive summary
 
-ATS GSM Observatory is a local investigation tool for fleet reports of GSM signal below 30%. It maps where logged drops **started**, compares their frequency and duration across periods, and lets an operator inspect individual intervals. It also shows report gaps, GPS flags, a historical next-day forecast, and unusual increases. The files lack normal-signal observations, a device identifier, and a measure of fleet exposure. A blank map area cannot establish good coverage.
+ATS GSM Observatory supports investigation of fleet reports of GSM signal below 30%. It maps where logged drops **started**, compares their frequency and duration across periods, and exposes the individual intervals and quality flags behind those summaries. Report availability, next-day forecasts, and anomaly review provide context for the observed activity. The source lacks normal-signal observations, a device identifier, and a measure of fleet exposure. A blank map area cannot establish good coverage.
 
 The processed archive contains 334 daily files, 16,113,835 input rows, and 16,113,726 retained event intervals. Reports cover dates from 1 March 2023 through 30 March 2024, with 62 dates lacking a daily file. The longest gap spans all 61 days of October and November 2023. Of the retained events, 3,403,239 (21.12%) have no usable starting coordinate. The map therefore represents a smaller spatial subset than the archive-wide timeline. The median interval lasts 110 seconds. Recorded starts and report availability vary markedly over the week. These observations led to H3 aggregation, separate frequency and time encodings, explicit report coverage, a data-quality page, and cautious comparison language.
 
 Two gradient-boosted tree models estimate the next day's recorded event starts and event minutes in 48 historically active H3 areas. They were selected on a chronological validation split and evaluated on a later untouched test split. The same-day-last-week baseline achieved lower mean absolute error for both targets on the test split. The dashboard displays the selected model and the baseline scores. The official forecast is a historical replay for 31 March 2024 using reports through 30 March 2024.
 
+All audit and evaluation figures in this report use the official archive. The public dashboard uses fictional reports for interactive evaluation.
+
 ## 1. Challenge interpretation and research questions
 
-The [official challenge description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview) calls for a multi-scale map of events below 30%, historical exploration down to an hour, inspection of start and end positions and interval duration, management of missingness and GPS uncertainty, and an optional predictive component. The [jury rubric](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation) assigns 35 points to visual encoding, 30 to history, 20 to event bias, 15 to interactivity, and up to 10 bonus points to modeling. The [rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules) require a public repository with processing code and a methodology report, one team Kaggle Writeup, a live demonstration, and confidentiality of the original dataset.
+The challenge calls for a multi-scale map of events below 30%, historical exploration down to an hour, inspection of start and end positions and interval duration, and explicit treatment of missing reports and GPS uncertainty. It also includes an optional predictive component. [Kaggle competition brief](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
 
 We used five working questions to shape the implementation.
 
@@ -38,7 +42,7 @@ The archive has no stable device or event ID. We retain identical rows because t
 
 ## 3. Archive audit and observations
 
-These results describe the prepared competition archive at `dashboard/data/gsm.duckdb`. They reflect the original archive audit, before any subsequent imports.
+These results describe the original prepared competition archive, before any optional imports.
 
 | Audit item | Result | Consequence for the dashboard |
 | --- | ---: | --- |
@@ -47,7 +51,7 @@ These results describe the prepared competition archive at `dashboard/data/gsm.d
 | Retained below-30% intervals | 16,113,726 | This is the archive-wide event denominator. |
 | Invalid or reversed timestamp pairs | 109 | Count and exclude these from interval analysis. |
 | Unmappable starting coordinates | 3,403,239 (21.12%) | Keep them in time views and show the mapped share separately. |
-| Valid mapped starts | 12,710,487 | Map totals have this smaller scope. |
+| Events with a mappable start | 12,710,487 (78.88%) | Only these events can contribute to the start-location map. |
 | Invalid endpoint or GPS speed flag | 3,446,448 | Make suspect records inspectable instead of silently deleting them. |
 | Intervals crossing midnight | 2,500 | Split their seconds across time buckets. |
 | Zero-duration starts | 4,076 | Keep the start count, with zero event-time contribution. |
@@ -85,7 +89,11 @@ This skewed distribution argues against one linear scale that treats count and d
 
 The endpoint heuristic assigns 6,346,062 intervals (39.38%) to “Nearby endpoints”, 6,321,216 (39.23%) to “Moving signal drop”, 3,403,575 (21.12%) to “Invalid endpoint”, and 42,873 (0.27%) to “GPS speed flag”. “Nearby” indicates endpoints within the chosen gap threshold. It does not establish that the vehicle stayed still. “Moving” describes endpoint separation, not the actual path or a verified tunnel or dead-zone cause. The invalid-endpoint category includes cases with an unmappable start, which explains why it is slightly larger than the unmappable-start total.
 
-### 3.3 Spatial concentration
+### 3.3 Mappable events and spatial concentration
+
+**Mappable events** is 100 × the number of retained events with valid start coordinates divided by all retained events in the current time window and, if selected, area. The start must parse as a longitude–latitude pair, fall within geographic bounds, and differ from the `0,0` placeholder. Each qualifying start is assigned to an H3 cell. This is a measure of coordinate availability. It does not verify positional accuracy or measure GSM coverage.
+
+An event with a valid start remains mappable when its end is missing or invalid, or when the endpoint pair triggers a GPS speed flag. Events with unusable starts remain in the archive-wide timeline, summary and event list. They cannot be attributed to an area, so cell-level views exclude them. For the full competition archive, **12,710,487 of 16,113,726 events (78.88%)** are mappable. The remainder, **3,403,239 (21.12%)**, lack a usable start.
 
 The processed data contain 66,240 occupied H3 resolution-8 cells and 2,037 occupied resolution-5 parent cells. At resolution 5, the ten busiest cells hold about 3.81 million starts, or 29.99% of all mappable starts. The 48 busiest hold about 7.54 million, or 59.34% of mappable starts. This concentration supports a ranked area index and makes a limited 48-cell forecasting workbench useful for an operator demonstration. The other areas remain on the historical map. Selecting cells for modeling from the **training period only** avoids choosing them based on later test activity.
 
@@ -93,7 +101,7 @@ Counts alone cannot determine a signal failure rate. Such a rate would require, 
 
 ## 4. Data cleaning, preprocessing, and aggregation
 
-The competition asks teams to publish the preprocessing code and document how they clean the source, split midnight and multi-day intervals, handle GPS anomalies, and choose map aggregations. The steps below match the implementation and distinguish source fields, rejected rows, retained flags, and values calculated for the dashboard. [Kaggle competition overview and submission requirements](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
+This section documents the published pipeline from source files to dashboard measures, including row exclusions, handling of midnight and multi-day intervals, GPS rules, and map aggregation. [Kaggle competition overview and submission requirements](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
 
 ### 4.1 Read the source and establish report availability
 
@@ -115,7 +123,7 @@ The competition asks teams to publish the preprocessing code and document how th
 
 ### 4.3 Aggregate events over time and space
 
-1. **Use half-open time windows.** Include the start of the selected range and exclude its end. For interval \([s,e]\) and selected bucket \([a,b)\), count its visible duration as \(\max(0,\min(e,b)-\max(s,a))\). For example, a 23:55–00:10 interval contributes 300 seconds to the first day and 600 to the next. Multi-day intervals use the same rule in every affected bucket.
+1. **Use half-open time windows.** Include the start of the selected range and exclude its end. For an event with start `s` and end `e` and a bucket from `a` to `b`, the visible duration is `max(0, min(e, b) - max(s, a))`. For example, a 23:55–00:10 interval contributes 300 seconds to the first day and 600 to the next. Multi-day intervals use the same rule in every affected bucket.
 2. **Keep frequency and duration distinct.** The timeline counts each start in its own hour, day, or week. The period summary counts every intersecting interval and computes mean duration from the summed in-window seconds divided by that count. A zero-length row contributes a start and zero seconds. Overlapping events can occur at the same time, so the total represents accumulated time across records.
 3. **Index valid start locations with H3.** Assign each valid start to a resolution-8 hexagon. Precompute parent cells at resolutions 3 through 7 and store the resolution-8 cell centers. The display starts at H3 resolution 3 below Leaflet zoom 4.5 and increases one resolution at each threshold of 4.5, 6.5, 8.5, 10.5, and 12.5. The viewport selects cells, and each displayed cell counts its full set of matching events. The map returns up to 1,000 cells and discloses truncation. Count controls color intensity, mean duration controls outline width, and a dashed outline marks fewer than five events.
 4. **Carry coverage into the results.** The calendar spans report and event dates, including months without a daily file. Timeline hatching identifies buckets with missing or partial report coverage. A blank map can reflect no logged events, no sampled vehicle traffic, or a report gap. The source has no evidence to assign healthy coverage to such areas.
@@ -125,20 +133,13 @@ The competition asks teams to publish the preprocessing code and document how th
 
 The pipeline writes cleaned intervals and flags to `events`, H3 lookup data to `cells`, report dates to `available`, ingestion counts to `pipeline`, and quality statistics to `stats`. Temporary raw and parsed tables are released. The completed build replaces the target DuckDB file only after processing succeeds. The [archive audit](#3-archive-audit-and-observations) records the source-row and retention counts, and `/api/meta` exposes report dates and quality totals for verification against the calendar.
 
-From `dashboard/`, reproduce the preparation and run the checks using your project's Python environment.
-
-```powershell
-python -m backend.prepare data/raw/haick-2026-spatio-temporal-gsm-visualization.zip --dataset competition --output data/gsm.duckdb
-python -m unittest discover -s tests -v
-```
-
-The [README](README.md#setup-and-run) covers Kaggle access and dependencies. Model-specific preprocessing, including the daily H3 panel, seven consecutive prior report days, and features computed only from earlier dates, is documented in [Section 7](#7-forecasting-design-validation-and-results).
+The [reproduction guide](README.md#reproduce-locally) provides the input, preparation, and verification commands. [Section 7](#7-forecasting-design-validation-and-results) describes model-specific preprocessing, including the daily H3 panel, required reporting history, and prior-date features.
 
 ### 4.5 Adding reports to the prepared archive
 
 Local operators can enable imports through Flask. The uploader uses strict UTF-8 and rejects duplicate column names, malformed CSV rows, invalid file dates, repeated report dates within a batch, and invalid GSM timestamps. It also rejects a report day already in the archive and an event that matches a stored interval, supplied duration, and normalized endpoints. The preview lists the report dates, input rows, retained events, unmapped starts, GPS flags, and excluded categories before any write.
 
-An append updates event rows, the H3 index, report dates, and quality counts in one DuckDB transaction. Existing event IDs remain stable. Forecast artifacts carry the archive revision used for training. Flask withholds an outdated artifact until a model is trained against the updated database. See the [import steps and schema](README.md#append-new-reports-locally).
+An append updates event rows, the H3 index, report dates, and quality counts in one DuckDB transaction. Existing event IDs remain stable. Forecast artifacts carry the archive revision used for training. Flask withholds an outdated artifact until a model is trained against the updated database. Report imports are disabled in the public demo.
 
 ## 5. From observations to dashboard structure
 
@@ -175,7 +176,7 @@ The comparison displays two bar charts of event starts with a shared count scale
 
 The modeling target is daily **recorded starts** and daily **summed event minutes** in each selected resolution-5 H3 area. The model cannot estimate a physical coverage probability because the source has no healthy-signal samples or fleet exposure. A cell with a supplied report but no event is represented as zero recorded starts or minutes for that day. An unsupplied date is missing, not zero. A modeled date requires seven consecutive preceding report dates, so every lag and rolling input is available from earlier observations.
 
-The feature vector has 19 inputs. It includes weekday, sine and cosine of calendar month, area center latitude and longitude, and for each target, lags at 1, 2, 3, and 7 days, trailing means over 3 and 7 preceding days, and trailing standard deviation over 7 preceding days. Every rolling calculation shifts by one day before aggregation. The [pipeline tests](dashboard/tests/test_pipeline.py) check that changing a target on date \(t\) does not change that date's features.
+The feature vector has 19 inputs. It includes weekday, sine and cosine of calendar month, area center latitude and longitude, and for each target, lags at 1, 2, 3, and 7 days, trailing means over 3 and 7 preceding days, and trailing standard deviation over 7 preceding days. Every rolling calculation shifts by one day before aggregation. The [pipeline tests](dashboard/tests/test_pipeline.py) check that changing a target on a given date does not change the features used to forecast that date.
 
 For each target, the [forecasting module](dashboard/backend/forecast.py) trains a pooled `HistGradientBoostingRegressor` with Poisson loss, learning rate 0.07, 150 boosting iterations, 23 maximum leaf nodes, minimum leaf size 30, L2 regularization 2, and fixed random seed 2026. It evaluates the candidate against the previous day, the same day last week, and the trailing seven-day mean. Validation MAE chooses the displayed method. The boosted candidate is refit on training plus validation after selection. The final test period stays outside method selection and fitting.
 
@@ -197,7 +198,7 @@ The ranges include calendar gaps. “Eligible dates” counts only dates with th
 
 Validation selected boosting for both targets, at 137.46 event starts MAE and 364.02 event minutes MAE. On the untouched test split, the weekly baseline beat boosting for both. The dashboard keeps the validation-selected boosting result and shows the stronger held-out reference rather than using test outcomes to revise the selection. The boosted model's held-out WAPE is 18.01% for starts and 18.53% for minutes. WAPE is total absolute error divided by total observed value over the evaluated cell-days. Neither metric measures the correctness of a network dead-zone diagnosis.
 
-The prediction band uses the 90% finite-sample quantile of calibration absolute errors scaled by \(\sqrt{\max(1,\hat y)}\). For a new prediction \(\hat y\), the band radius is that calibrated quantile times the same square-root scale, and the lower end is clipped at zero. Observed test coverage was 97.16% for starts and 96.76% for minutes, which was conservative relative to the nominal 90% level. Nearby cells and neighboring days are dependent, so this empirical split result should not be read as a universal future coverage guarantee. The saved artifact forecasts 31 March 2024 for 48 areas using reports through 30 March.
+The prediction band uses the 90% finite-sample quantile of calibration absolute errors divided by `sqrt(max(1, predicted value))`. For a new prediction, the band radius is that calibrated quantile times the same square-root scale, and the lower end is clipped at zero. Observed test coverage was 97.16% for starts and 96.76% for minutes, above the nominal 90% level. Nearby cells and neighboring days are dependent, so these figures describe the held-out period. The saved artifact forecasts 31 March 2024 for 48 areas using reports through 30 March.
 
 ## 8. Anomaly review
 
@@ -211,32 +212,27 @@ Six pipeline regression checks cover archive formats and filename dates, invalid
 
 The data cannot distinguish an unvisited location from a visited location with healthy signal. A report day gives no fleet traversal count per H3 cell, and the two coordinates do not establish the actual route. The duration and movement flags depend on selected thresholds and source timestamps. Forecast results apply to the 48 modeled cells and the archive's reporting process. The model uses no weather, traffic, maintenance, or tower data. The archive lacks receipt timestamps, so the historical replay assumes records would have been available according to their recorded dates. The weekly baseline outperformed the selected boosted model on the final test.
 
-## 10. Jury walkthrough and evaluation
+## 10. Evaluation guide
 
-1. Open **Overview**. Explain the 30% threshold, show the map at national scale, then compare event count, mean duration, and report-day coverage for two periods.
-2. Select an area and narrow the timeline to a day or hour. Open an event and review both recorded endpoints, interval duration, and quality flags.
-3. Show the dates without reports in **Data Quality**, including October and November 2023. Explain how unmapped events still appear in the time summaries.
-4. Select a modeled area in **Forecasts**. Show the prediction interval, compare the held-out scores with the weekly baseline, and open an anomaly's underlying records.
-5. Close with the reproduction guide and explain which input data and model artifacts stay private. Use synthetic data for a public rehearsal.
-
-| Jury criterion | What to inspect |
+| Criterion | Evidence in the dashboard and report |
 | --- | --- |
-| Visual encoding (35) | Compare count, mean duration, and sparse outlines with numerical values in the rankings and tooltips. Zoom to change the H3 aggregation. |
-| Historical exploration (30) | Inspect weekly, daily, and hourly buckets, compare periods on a shared scale, and open weekday patterns. |
-| Event bias (20) | Check the blank-map caveat, missing-report hatching, mapped share, report calendar, and GPS flags. |
-| Operator interaction (15) | Select a cell, open its records, and review endpoints, duration, and quality flags. |
-| Predictive bonus (up to 10) | Inspect next-day estimates, prediction intervals, holdout scores, baselines, and the anomaly-to-event interaction. |
+| Visual encoding (35) | **Overview** pairs count intensity with mean-duration outlines, shows sparse cells explicitly, and changes H3 resolution with map zoom. Tooltips and rankings show the underlying numbers. |
+| Historical exploration (30) | **Overview** supports weekly, daily, and hourly buckets, weekday patterns, and two independently chosen periods with a shared count scale. |
+| Event bias (20) | **Data Quality** shows missing reports and flagged coordinates. **Overview** reports the share of events with usable start locations and identifies missing reports on the timeline. |
+| Operator interaction (15) | An **Overview** selection links to interval records in **Events**, including endpoints, elapsed time, and flags. |
+| Predictive bonus (up to 10) | **Forecasts** displays next-day estimates and prediction intervals. [Section 7](#7-forecasting-design-validation-and-results) reports model and baseline errors on held-out data. Anomaly alerts link to their underlying records. |
 
-## 11. Reproduction and submission boundary
+The [official evaluation rubric](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation) defines these criteria. The dashboard and report provide evidence for review.
 
-The [README](README.md) covers installation, the official and synthetic archives, forecasts, local report imports, and the two-server startup. Application source is under [dashboard/](dashboard/). The [demo generator](dashboard/scripts/make_demo.py) creates fictional reports, and the [asset utility](dashboard/scripts/fetch_assets.py) rebuilds the bundled basemap and supported vendor files.
+## 11. Reproducibility and data availability
 
-The public source package excludes original reports, prepared databases, fitted models, per-cell forecast outputs, and screenshots of private data. The Kaggle Writeup, collaborator settings, cover image, eligible GitHub commit, and live demonstration are separate submission steps. The jury assigns the competition score.
+The [README](README.md) documents installation and local reproduction. The repository includes the dashboard, source preparation, model training, regression tests, and public map assets. The [synthetic generator](dashboard/scripts/make_demo.py) supports interactive review without an official archive.
+
+The official reports are available to eligible competition participants through Kaggle. Original reports, prepared official databases, fitted models, and per-cell prediction outputs are excluded from the public submission. [Competition data and rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules)
 
 ## Source and calculation notes
 
-- The challenge interpretation and submission checklist were checked against the official [overview](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview), [data description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data), [evaluation](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation), and [rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules) through the authenticated Kaggle CLI on 19 December 2026.
-- To inspect the competition pages, including **Submission Requirements**, run `kaggle competitions pages list -c haick-2026-spatio-temporal-gsm-visualization --content --format json` from an authenticated CLI.
+- The challenge and schema references came from the competition pages verified through the Kaggle CLI. [Overview](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview) · [Data description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data)
 - Audit counts, quantiles, weekday and monthly summaries, and H3 concentration came from the prepared competition archive in DuckDB.
 - Split dates, error scores, empirical coverage, and alert counts came from the local forecast artifact for the competition archive.
 - Spatial indexing uses [H3](https://h3geo.org/docs/api/indexing/). The basemap uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and [wilaya boundaries](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58). The ATS logo is sourced from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg). Vendor licenses are in [dashboard/public/static/vendor/](dashboard/public/static/vendor/).
