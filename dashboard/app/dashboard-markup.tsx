@@ -264,11 +264,29 @@ export default function DashboardMarkup() {
               </button>
             </div>
             <form id="compare-form" className="compare-form" hidden>
-              <p className="comparison-mode" id="comparison-mode">Previous period</p>
-              <label><span>COMPARE FROM</span><input id="compare-from" type="datetime-local" required /></label>
-              <label><span>COMPARE TO</span><input id="compare-to" type="datetime-local" required /></label>
-              <button className="secondary" type="submit">Apply comparison</button>
-              <button id="compare-previous" className="secondary" type="button">Use previous period</button>
+              <div className="compare-windows">
+                <fieldset className="compare-window">
+                  <legend>Period A · Selected period</legend>
+                  <label><span>Start date and time</span><input id="compare-primary-from" type="datetime-local" required /></label>
+                  <label><span>End date and time (exclusive)</span><input id="compare-primary-to" type="datetime-local" required /></label>
+                </fieldset>
+                <fieldset className="compare-window">
+                  <legend>Period B · Comparison period</legend>
+                  <label><span>Start date and time</span><input id="compare-from" type="datetime-local" required /></label>
+                  <label><span>End date and time (exclusive)</span><input id="compare-to" type="datetime-local" required /></label>
+                </fieldset>
+              </div>
+              <div className="compare-actions">
+                <label className="compare-mode">
+                  <span>Period B mode</span>
+                  <select id="comparison-mode">
+                    <option value="previous">Previous period</option>
+                    <option value="custom">Custom dates</option>
+                  </select>
+                </label>
+                <button id="compare-swap" type="button" className="secondary"><i data-lucide="arrow-left-right" />Swap periods</button>
+                <button className="primary" type="submit">Apply comparison</button>
+              </div>
               <p id="comparison-error" className="control-note" role="alert" hidden />
             </form>
             <div className="chart-legend timeline-legend">

@@ -2,7 +2,7 @@
 
 ATS GSM Observatory is a local, interactive Next.js dashboard for the HAICK 2026 Spatio-Temporal GSM Data Visualization Challenge. It maps reported signal drops below 30%, compares historical periods, exposes sampling and GPS limitations, and includes a next-day forecasting and anomaly-detection workbench. A Flask API reads the prepared DuckDB database.
 
-The complete application is in [dahboard/](dahboard/). Next.js serves the frontend and bundled map assets locally. Flask serves the data API on port 8050 in read-only mode by default. The original reports, generated database, and model artifacts live under `dahboard/data/`, which Git ignores. The [unified report](REPORT.md) covers the archive audit, implementation, model evaluation, and jury walkthrough.
+The complete application is in [dashboard/](dashboard/). Next.js serves the frontend and bundled map assets locally. Flask serves the data API on port 8050 in read-only mode by default. The original reports, generated database, and model artifacts live under `dashboard/data/`, which Git ignores. The [unified report](REPORT.md) covers the archive audit, implementation, model evaluation, and jury walkthrough.
 
 [Setup and run](#setup-and-run) · [Import reports](#append-new-reports-locally) · [Ports and production mode](#custom-ports-and-production-mode) · [Troubleshooting](#troubleshooting)
 
@@ -11,10 +11,10 @@ The complete application is in [dahboard/](dahboard/). Next.js serves the fronte
 From the repository root, enter the application folder in each terminal before running the commands below. The examples use Windows PowerShell.
 
 ```powershell
-Set-Location .\dahboard
+Set-Location .\dashboard
 ```
 
-On macOS or Linux, use `cd dahboard`, `python3` to create the virtual environment, `.venv/bin/python` and `.venv/bin/kaggle` for the Python tools, and `npm` in place of `npm.cmd`.
+On macOS or Linux, use `cd dashboard`, `python3` to create the virtual environment, `.venv/bin/python` and `.venv/bin/kaggle` for the Python tools, and `npm` in place of `npm.cmd`.
 
 ### 1. Install dependencies
 
@@ -27,7 +27,7 @@ npm.cmd --version
 
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 npm.cmd ci
 ```
 
@@ -77,7 +77,7 @@ New-Item -ItemType Directory -Force -Path data/raw | Out-Null
 
 If you already have the ZIP, pass its path directly to `python -m backend.prepare`. The command also accepts an extracted folder or a single CSV. Keep the daily filenames and dated folder structure when extracting so the pipeline can count report days, including reports with no GSM events.
 
-Preparation validates event timestamps, flags GPS issues, builds the map index, and writes the DuckDB file. Reuse that file for subsequent sessions. Running the preparation command again with the same output path replaces the prepared archive, including anything appended through the dashboard. Stop Flask before rebuilding that file.
+Preparation validates event timestamps, flags GPS issues, builds the map index, and writes the DuckDB file. The [preprocessing report](REPORT.md#4-data-cleaning-preprocessing-and-aggregation) lists every cleaning rule, exclusion, and aggregation step. Reuse the prepared file for subsequent sessions. Running the preparation command again with the same output path replaces the prepared archive, including anything appended through the dashboard. Stop Flask before rebuilding that file.
 
 ### 3. Train forecasts (optional)
 
@@ -105,7 +105,7 @@ The forecast module writes `<database-name>.forecast.json` and `<database-name>.
 .\.venv\Scripts\python.exe -m backend.server --db data/gsm.duckdb
 ```
 
-**Terminal 2 — Next.js.** Open another PowerShell window in `dahboard/`.
+**Terminal 2 — Next.js.** Open another PowerShell window in `dashboard/`.
 
 ```powershell
 npm.cmd run dev -- --hostname 127.0.0.1
@@ -175,6 +175,12 @@ npm.cmd run build
 npm.cmd run start -- --hostname 127.0.0.1 --port 3000
 ```
 
+### Vercel demo
+
+Open the [hosted ATS GSM Observatory](https://ats-gsm-dashboard.vercel.app).
+
+The Vercel project uses the Flask preset with `dashboard/` as its root directory and access to the repository files outside that directory. Its build step exports the Next.js dashboard and generates a fresh synthetic database and forecasts. Flask serves the demo API on the same domain. The public build does not require Kaggle credentials and keeps report imports disabled.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -191,7 +197,7 @@ npm.cmd run start -- --hostname 127.0.0.1 --port 3000
 ## Walk through the application
 
 1. Open **Overview** and pick a period. The map and timeline update together. Color shows event frequency and border width shows mean event time within the window.
-2. Select a map cell or hotspot row. The timeline and event list narrow to that area. Use **Compare periods** to see both windows and their report coverage side by side. Choose **View events** on either row, then **Back to comparison** to return to those dates.
+2. Select a map cell or hotspot row to scope the timeline and event list to that area. Open **Compare periods**, choose the start and end date and time for both windows, and select **Apply comparison**. Use **Previous period** to make Period B the window immediately before Period A with the same duration, or **Swap periods** to reverse them. Each end time is exclusive. Choose **View events** on either summary row, then **Back to comparison** to return to those dates.
 3. Click or drag on the timeline to zoom in. Use **Custom** for an exact date and hour. Open **Day-of-week patterns** to compare activity across the week.
 4. Open **Events** to filter GPS flags, moving drops, nearby endpoints, or duration mismatches. Use the detail button to see the recorded endpoints.
 5. Open **Forecasts**, choose any modeled area and switch between starts and event minutes. The estimate names its day and 90% prediction range. **Inspect previous 7 days** opens the historical records for that area. Expand **How accurate was the forecast?** for model and baseline scores, or **Unusual increases in the archive** to open the records behind an alert.
@@ -211,12 +217,12 @@ The regression checks cover both archive delimiters, filename-based report avail
 
 | Path | Purpose |
 | --- | --- |
-| [`dahboard/app/`](dahboard/app/) | Next.js dashboard |
-| [`dahboard/backend/`](dahboard/backend/) | Flask API, preparation, report imports, forecasts, and Python dependencies |
-| [`dahboard/scripts/`](dahboard/scripts/) | Generate synthetic reports and rebuild bundled map assets |
-| [`dahboard/tests/`](dahboard/tests/) | Data pipeline and API regression checks |
-| [`dahboard/public/`](dahboard/public/) | Bundled maps, branding, fonts, and vendor licenses |
-| `dahboard/data/` | Local archives, databases, and forecast artifacts, ignored by Git |
+| [`dashboard/app/`](dashboard/app/) | Next.js dashboard |
+| [`dashboard/backend/`](dashboard/backend/) | Flask API, preparation, report imports, and forecasts |
+| [`dashboard/scripts/`](dashboard/scripts/) | Generate synthetic reports and rebuild bundled map assets |
+| [`dashboard/tests/`](dashboard/tests/) | Data pipeline and API regression checks |
+| [`dashboard/public/`](dashboard/public/) | Bundled maps, branding, fonts, and vendor licenses |
+| `dashboard/data/` | Local archives, databases, and forecast artifacts, ignored by Git |
 
 ## Submission
 
@@ -224,6 +230,6 @@ Make a public repository containing this folder's source and documentation, with
 
 ## Public assets and libraries
 
-The [Algérie Télécom Satellite logo](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg) is bundled locally. Map labels use the simplified [58-wilaya boundary dataset](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58) under its [MIT license](dahboard/public/WILAYA-LICENSE.txt). Region names are approximate geographic groupings.
+The [Algérie Télécom Satellite logo](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg) is bundled locally. Map labels use the simplified [58-wilaya boundary dataset](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58) under its [MIT license](dashboard/public/WILAYA-LICENSE.txt). Region names are approximate geographic groupings.
 
-The regional map uses Natural Earth country boundaries, with wilaya boundaries drawn separately for Algeria. Leaflet, Lucide icons, and the Newsreader, Manrope and Geist Mono fonts are served locally for offline use. [Vendor licenses](dahboard/public/static/vendor/) · [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [Leaflet](https://leafletjs.com/) · [Lucide](https://lucide.dev/) · [Newsreader](https://fontsource.org/fonts/newsreader) · [Manrope](https://fontsource.org/fonts/manrope) · [Geist Mono](https://fontsource.org/fonts/geist-mono)
+The regional map uses Natural Earth country boundaries, with wilaya boundaries drawn separately for Algeria. Leaflet, Lucide icons, and the Newsreader, Manrope and Geist Mono fonts are served locally for offline use. [Vendor licenses](dashboard/public/static/vendor/) · [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) · [Leaflet](https://leafletjs.com/) · [Lucide](https://lucide.dev/) · [Newsreader](https://fontsource.org/fonts/newsreader) · [Manrope](https://fontsource.org/fonts/manrope) · [Geist Mono](https://fontsource.org/fonts/geist-mono)

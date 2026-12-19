@@ -151,7 +151,7 @@ def weekly_profile(db, start, end, context):
     ''', [start, end, start, end, *params])
 
 
-def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
+def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False, documents=DOCUMENTS):
     application = Flask(__name__, static_folder=None)
     db_path = Path(db_path)
     forecast_path = Path(forecast_path) if forecast_path else db_path.with_suffix('.forecast.json')
@@ -177,11 +177,11 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
 
     @application.get('/methodology')
     def methodology():
-        return send_file(DOCUMENTS / 'REPORT.md', mimetype='text/plain; charset=utf-8')
+        return send_file(documents / 'REPORT.md', mimetype='text/plain; charset=utf-8')
 
     @application.get('/run-guide')
     def run_guide():
-        return send_file(DOCUMENTS / 'README.md', mimetype='text/plain; charset=utf-8')
+        return send_file(documents / 'README.md', mimetype='text/plain; charset=utf-8')
 
     @application.get('/api/meta')
     def metadata():
@@ -311,7 +311,7 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
         if request.path.startswith('/api/'):
             response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
-        response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'"
+        response.headers.setdefault('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'")
         return response
 
     return application

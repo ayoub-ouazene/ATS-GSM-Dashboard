@@ -4,7 +4,7 @@
 
 Unified data audit, methodology, interface design, model evaluation, and demonstration guide.
 
-[Setup and run commands](README.md) · [Implementation](dahboard/)
+[Setup and run commands](README.md) · [Implementation](dashboard/)
 
 ## Executive summary
 
@@ -38,7 +38,7 @@ The archive has no stable device or event ID. We retain identical rows because t
 
 ## 3. Archive audit and observations
 
-These results describe the prepared competition archive at `dahboard/data/gsm.duckdb`. They reflect the original archive audit, before any subsequent imports.
+These results describe the prepared competition archive at `dashboard/data/gsm.duckdb`. They reflect the original archive audit, before any subsequent imports.
 
 | Audit item | Result | Consequence for the dashboard |
 | --- | ---: | --- |
@@ -91,19 +91,52 @@ The processed data contain 66,240 occupied H3 resolution-8 cells and 2,037 occup
 
 Counts alone cannot determine a signal failure rate. Such a rate would require, for each area and period, the number of fleet traversals or another measured exposure denominator. The H3 map manages visual overplotting and discloses sparse observations. It does not mathematically remove event-triggered sampling bias.
 
-## 4. Processing and cleaning decisions
+## 4. Data cleaning, preprocessing, and aggregation
 
-The [preparation module](dahboard/backend/prepare.py) accepts the official ZIP, an extracted report directory, or a CSV. It detects comma and semicolon delimiters from each file header, validates the required columns, and reads records in batches of up to 70,000 through Arrow into DuckDB. The pipeline creates the new database in a temporary directory and replaces the target after successful completion. Report availability comes from daily filenames. A standalone file without a recognized date falls back to event start dates.
+The competition asks teams to publish the preprocessing code and document how they clean the source, split midnight and multi-day intervals, handle GPS anomalies, and choose map aggregations. The steps below match the implementation and distinguish source fields, rejected rows, retained flags, and values calculated for the dashboard. [Kaggle competition overview and submission requirements](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
 
-The event filter matches the GSM-below-30% description. Date and time strings are parsed as day/month/year plus 24-hour time. A missing start, missing end, or end earlier than start is counted under invalid time and excluded. We use start-inclusive and end-exclusive selected windows. For a record with start \(s\), end \(e\), and window \([a,b)\), visible duration in seconds is \(\max(0,\min(e,b)-\max(s,a))\). A start at the selected end belongs to the next window. Zero-duration records can still count as starts in their start bucket.
+### 4.1 Read the source and establish report availability
 
-The source `TotalDuration` is parsed and stored as `reported_seconds`. We calculate elapsed duration from timestamps and use that for time aggregation. A record is flagged when the difference from the supplied duration exceeds the larger of 60 seconds or 10% of elapsed time. This retains a transparent comparison between source and computed duration.
+1. **Read the ZIP, extracted directory, or individual CSV.** The [preparation module](dashboard/backend/prepare.py) reads CSVs directly from the ZIP in filename order. It accepts UTF-8 with or without a byte order mark. It detects the CSV delimiter from the header and transfers up to 70,000 rows per batch through Arrow into DuckDB.
+2. **Verify the required headers.** The eight columns are `EventDescription`, `EventStartDate`, `EventStartTime`, `EventEndDate`, `EventEndTime`, `TotalDuration`, `StartLongLat`, and `EndLongLat`. A file missing any of these columns stops the build. The optional `EventValue` and extra `EventType` are ignored. The source values are staged as strings so the pipeline can parse them consistently. [Kaggle data schema](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data)
+3. **Build the report calendar from filenames.** The parser takes the day, month, and year from dated filenames or uses the year in the parent folder when the filename provides only day and month. It records the date even if the file contains no usable events. It counts each supplied date once for coverage. When no filenames provide dates, it falls back to the start dates of retained events. The calendar does not fill missing reports with zero events.
 
-Coordinates are parsed in **longitude, latitude** order, then checked against valid geographic bounds and the `0,0` placeholder. A valid start gets an H3 resolution-8 cell, and its parents at resolutions 3–7 are precomputed. A valid start with a bad end still contributes to the map. A bad start remains available in the timeline and event list but has no cell. For two valid endpoints, the pipeline calculates a Haversine straight-line distance. A gap of at least 500 metres with zero elapsed time or an implied speed above 140 km/h receives a GPS speed flag. An unflagged gap of at least 300 metres is classified as moving. The thresholds are review heuristics chosen for this entry, not validated telecom ground truth.
+### 4.2 Normalize, filter, and flag each row
 
-### 4.1 Adding reports to the prepared archive
+| Step | Rule | Result in the prepared archive |
+| --- | --- | --- |
+| Filter the event category | Trim and case-normalize `EventDescription`. Keep rows matching GSM below 30%, allowing whitespace around the threshold. | Count other categories in the audit and exclude them from GSM views. |
+| Parse the interval | Combine each date and time using `DD/MM/YYYY HH:MM:SS`. Preserve the source clock because no timezone is specified. | Exclude GSM rows with an invalid or missing start or end, or an end before the start. Retain zero-length intervals and valid intervals crossing midnight or several days. |
+| Check reported duration | Convert `TotalDuration` into reported seconds when its parts can be parsed. Compute elapsed seconds from the timestamps. Flag an absolute difference greater than both 60 seconds and 10% of elapsed time. | Keep both values when available. The timestamps determine the plotted durations. An unparseable supplied duration does not discard a valid interval. |
+| Validate each endpoint separately | Parse the first number as longitude and the second as latitude. Require longitude in −180° to 180° and latitude in −90° to 90°. Treat the pair `0,0` as a placeholder. | Set invalid endpoints to null. Keep the interval for time analysis and record review. Map it whenever its start is valid, including when the end is invalid. |
+| Measure the endpoint gap | For two valid endpoints, compute a Haversine distance using Earth radius 6,371 km. Store the straight-line distance rounded to three decimals. | The gap measures separation between the recorded points. The dashboard has no data for the route between them. |
+| Flag GPS problems and classify movement | Apply rules in order. Either invalid endpoint gives **Invalid endpoint**. A gap of at least 500 m gives a **GPS speed flag** if elapsed time is zero or implied speed exceeds 140 km/h. An unflagged gap of at least 300 m gives **Moving signal drop**. Smaller gaps give **Nearby endpoints**. | Retain flagged intervals and make the flags available as filters. The thresholds are review heuristics. Nearby endpoints alone cannot establish that a vehicle stayed still. |
+| Assign record IDs | Sort by timestamps, endpoints, and reported duration before assigning generated row numbers. The source provides no stable device or event ID. | Keep identical rows during the original build so separate devices with matching observations are not silently collapsed. |
 
-Local operators can enable imports through Flask. The uploader checks the required CSV columns, row shape, report dates, and GSM timestamps, then returns a preview with event and quality counts. The original archive retains identical rows because they may come from different terminals. Imports reject report dates already present and events that match an existing record. This protects existing totals when a source file is uploaded again.
+### 4.3 Aggregate events over time and space
+
+1. **Use half-open time windows.** Include the start of the selected range and exclude its end. For interval \([s,e]\) and selected bucket \([a,b)\), count its visible duration as \(\max(0,\min(e,b)-\max(s,a))\). For example, a 23:55–00:10 interval contributes 300 seconds to the first day and 600 to the next. Multi-day intervals use the same rule in every affected bucket.
+2. **Keep frequency and duration distinct.** The timeline counts each start in its own hour, day, or week. The period summary counts every intersecting interval and computes mean duration from the summed in-window seconds divided by that count. A zero-length row contributes a start and zero seconds. Overlapping events can occur at the same time, so the total represents accumulated time across records.
+3. **Index valid start locations with H3.** Assign each valid start to a resolution-8 hexagon. Precompute parent cells at resolutions 3 through 7 and store the resolution-8 cell centers. The display starts at H3 resolution 3 below Leaflet zoom 4.5 and increases one resolution at each threshold of 4.5, 6.5, 8.5, 10.5, and 12.5. The viewport selects cells, and each displayed cell counts its full set of matching events. The map returns up to 1,000 cells and discloses truncation. Count controls color intensity, mean duration controls outline width, and a dashed outline marks fewer than five events.
+4. **Carry coverage into the results.** The calendar spans report and event dates, including months without a daily file. Timeline hatching identifies buckets with missing or partial report coverage. A blank map can reflect no logged events, no sampled vehicle traffic, or a report gap. The source has no evidence to assign healthy coverage to such areas.
+5. **Compare periods on the same basis.** Periods A and B can each have independent start and end dates and times. The longer period determines the common hour, day, or week bucket size, and both charts share a count scale. The summary shows each period's mean duration and report-day count so differences in duration or report coverage stay visible.
+
+### 4.4 Write and verify the prepared database
+
+The pipeline writes cleaned intervals and flags to `events`, H3 lookup data to `cells`, report dates to `available`, ingestion counts to `pipeline`, and quality statistics to `stats`. Temporary raw and parsed tables are released. The completed build replaces the target DuckDB file only after processing succeeds. The [archive audit](#3-archive-audit-and-observations) records the source-row and retention counts, and `/api/meta` exposes report dates and quality totals for verification against the calendar.
+
+From `dashboard/`, reproduce the preparation and run the checks using your project's Python environment.
+
+```powershell
+python -m backend.prepare data/raw/haick-2026-spatio-temporal-gsm-visualization.zip --dataset competition --output data/gsm.duckdb
+python -m unittest discover -s tests -v
+```
+
+The [README](README.md#setup-and-run) covers Kaggle access and dependencies. Model-specific preprocessing, including the daily H3 panel, seven consecutive prior report days, and features computed only from earlier dates, is documented in [Section 7](#7-forecasting-design-validation-and-results).
+
+### 4.5 Adding reports to the prepared archive
+
+Local operators can enable imports through Flask. The uploader uses strict UTF-8 and rejects duplicate column names, malformed CSV rows, invalid file dates, repeated report dates within a batch, and invalid GSM timestamps. It also rejects a report day already in the archive and an event that matches a stored interval, supplied duration, and normalized endpoints. The preview lists the report dates, input rows, retained events, unmapped starts, GPS flags, and excluded categories before any write.
 
 An append updates event rows, the H3 index, report dates, and quality counts in one DuckDB transaction. Existing event IDs remain stable. Forecast artifacts carry the archive revision used for training. Flask withholds an outdated artifact until a model is trained against the updated database. See the [import steps and schema](README.md#append-new-reports-locally).
 
@@ -136,15 +169,15 @@ The Next.js frontend proxies data requests to Flask, which opens DuckDB in read-
 
 The viewport determines **which cells to display**. Once a cell is selected, the map query counts all intervals assigned to that complete H3 cell. This keeps the number on a hexagon consistent with the selected-area summary. The map returns at most 1,000 cells and discloses when it truncates the view, prompting closer zoom. Its fill scale is recalculated for the visible cells and is logarithmic, so colors communicate relative intensity at the current extent. A color at one zoom or time window should not be compared as an absolute value against a different view without checking the legend and numeric counts.
 
-The comparison displays two bar charts of event starts with a shared count scale. The longer period sets the time bucket size for both charts. The summary shows event counts, mean duration, and supplied report days for each window. It displays the count difference when the windows have equal duration and the same nonzero report-day count. The report calendar can open a missing date as an archive-wide hourly view. For example, an interval from 23:55 to 00:10 contributes five minutes to one day and ten to the next, even when the second day has no report of its own.
+The comparison displays two bar charts of event starts with a shared count scale. The longer period sets the time bucket size for both charts. Users can edit both time windows, link the second to the preceding period of equal length, or swap the windows. The summary shows event counts, mean duration, and supplied report days. It displays the count difference when the windows have equal duration and the same nonzero report-day count. The report calendar can open a missing date as an archive-wide hourly view, where intervals carried over from prior days can still contribute duration.
 
 ## 7. Forecasting design, validation, and results
 
 The modeling target is daily **recorded starts** and daily **summed event minutes** in each selected resolution-5 H3 area. The model cannot estimate a physical coverage probability because the source has no healthy-signal samples or fleet exposure. A cell with a supplied report but no event is represented as zero recorded starts or minutes for that day. An unsupplied date is missing, not zero. A modeled date requires seven consecutive preceding report dates, so every lag and rolling input is available from earlier observations.
 
-The feature vector has 19 inputs. It includes weekday, sine and cosine of calendar month, area center latitude and longitude, and for each target, lags at 1, 2, 3, and 7 days, trailing means over 3 and 7 preceding days, and trailing standard deviation over 7 preceding days. Every rolling calculation shifts by one day before aggregation. The [pipeline tests](dahboard/tests/test_pipeline.py) check that changing a target on date \(t\) does not change that date's features.
+The feature vector has 19 inputs. It includes weekday, sine and cosine of calendar month, area center latitude and longitude, and for each target, lags at 1, 2, 3, and 7 days, trailing means over 3 and 7 preceding days, and trailing standard deviation over 7 preceding days. Every rolling calculation shifts by one day before aggregation. The [pipeline tests](dashboard/tests/test_pipeline.py) check that changing a target on date \(t\) does not change that date's features.
 
-For each target, the [forecasting module](dahboard/backend/forecast.py) trains a pooled `HistGradientBoostingRegressor` with Poisson loss, learning rate 0.07, 150 boosting iterations, 23 maximum leaf nodes, minimum leaf size 30, L2 regularization 2, and fixed random seed 2026. It evaluates the candidate against the previous day, the same day last week, and the trailing seven-day mean. Validation MAE chooses the displayed method. The boosted candidate is refit on training plus validation after selection. The final test period stays outside method selection and fitting.
+For each target, the [forecasting module](dashboard/backend/forecast.py) trains a pooled `HistGradientBoostingRegressor` with Poisson loss, learning rate 0.07, 150 boosting iterations, 23 maximum leaf nodes, minimum leaf size 30, L2 regularization 2, and fixed random seed 2026. It evaluates the candidate against the previous day, the same day last week, and the trailing seven-day mean. Validation MAE chooses the displayed method. The boosted candidate is refit on training plus validation after selection. The final test period stays outside method selection and fitting.
 
 | Split | Eligible dates | Cell-days | Calendar range |
 | --- | ---: | ---: | --- |
@@ -196,13 +229,14 @@ The data cannot distinguish an unvisited location from a visited location with h
 
 ## 11. Reproduction and submission boundary
 
-The [README](README.md) covers installation, the official and synthetic archives, forecasts, local report imports, and the two-server startup. Application source is under [dahboard/](dahboard/). The [demo generator](dahboard/scripts/make_demo.py) creates fictional reports, and the [asset utility](dahboard/scripts/fetch_assets.py) rebuilds the bundled basemap and supported vendor files.
+The [README](README.md) covers installation, the official and synthetic archives, forecasts, local report imports, and the two-server startup. Application source is under [dashboard/](dashboard/). The [demo generator](dashboard/scripts/make_demo.py) creates fictional reports, and the [asset utility](dashboard/scripts/fetch_assets.py) rebuilds the bundled basemap and supported vendor files.
 
 The public source package excludes original reports, prepared databases, fitted models, per-cell forecast outputs, and screenshots of private data. The Kaggle Writeup, collaborator settings, cover image, eligible GitHub commit, and live demonstration are separate submission steps. The jury assigns the competition score.
 
 ## Source and calculation notes
 
 - The challenge interpretation and submission checklist were checked against the official [overview](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview), [data description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data), [evaluation](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation), and [rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules) through the authenticated Kaggle CLI on 19 December 2026.
+- To inspect the competition pages, including **Submission Requirements**, run `kaggle competitions pages list -c haick-2026-spatio-temporal-gsm-visualization --content --format json` from an authenticated CLI.
 - Audit counts, quantiles, weekday and monthly summaries, and H3 concentration came from the prepared competition archive in DuckDB.
 - Split dates, error scores, empirical coverage, and alert counts came from the local forecast artifact for the competition archive.
-- Spatial indexing uses [H3](https://h3geo.org/docs/api/indexing/). The basemap uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and [wilaya boundaries](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58). The ATS logo is sourced from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg). Vendor licenses are in [dahboard/public/static/vendor/](dahboard/public/static/vendor/).
+- Spatial indexing uses [H3](https://h3geo.org/docs/api/indexing/). The basemap uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and [wilaya boundaries](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58). The ATS logo is sourced from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg). Vendor licenses are in [dashboard/public/static/vendor/](dashboard/public/static/vendor/).

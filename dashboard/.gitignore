@@ -10,3 +10,7 @@ node_modules/
 out/
 *.tsbuildinfo
 AGENTS.md
+hosted_data/
+public/_next/
+public/index.html
+public/404.html

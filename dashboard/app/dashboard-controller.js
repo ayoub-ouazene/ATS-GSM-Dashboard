@@ -167,8 +167,8 @@ function setRange(start, end, active = "", refresh = true) {
   });
   if (state.autoCompare && state.compare) {
     state.compare = previousPeriod();
-    updateComparisonInputs();
   }
+  if (state.compare) updateComparisonInputs();
   if (refresh) refreshActive();
 }
 
@@ -212,25 +212,86 @@ function preset(value) {
     iso(end),
   ];
 }
-function previousPeriod() {
-  const start = time(state.start),
-    end = time(state.end);
-  return { start: iso(2 * start - end), end: state.start };
+function previousPeriod(start = state.start, end = state.end) {
+  return { start: iso(2 * time(start) - time(end)), end: start };
+}
+function writeComparisonPeriod(period) {
+  $("compare-from").value = period.start;
+  $("compare-to").value = period.end;
+}
+function readComparisonPeriods() {
+  return {
+    primary: { start: $("compare-primary-from").value, end: $("compare-primary-to").value },
+    comparison: { start: $("compare-from").value, end: $("compare-to").value },
+  };
 }
 function updateComparisonInputs() {
-  $("compare-from").value = state.compare.start;
-  $("compare-to").value = state.compare.end;
+  $("compare-primary-from").value = state.start;
+  $("compare-primary-to").value = state.end;
+  writeComparisonPeriod(state.compare);
+  $("comparison-mode").value = state.autoCompare ? "previous" : "custom";
+  $("comparison-error").hidden = true;
 }
 
 function syncComparison() {
   const on = Boolean(state.compare);
   $("compare-label").textContent = on ? "Close comparison" : "Compare periods";
-  $("comparison-mode").textContent = on && !state.autoCompare ? "Custom dates" : "Previous period";
   $("compare-toggle").setAttribute("aria-expanded", String(on));
   $("compare-form").hidden = !on || state.view !== "overview";
   $("comparison-error").hidden = true;
-  $("compare-previous").hidden = state.autoCompare;
   if (on) updateComparisonInputs();
+}
+
+function wireComparison() {
+  const form = $("compare-form");
+  const mode = $("comparison-mode");
+  const error = $("comparison-error");
+  const durationMs = ({ start, end }) => start && end ? time(end) - time(start) : NaN;
+  const startValid = (period) => durationMs(period) > 0;
+  const showComparisonError = (message) => {
+    error.textContent = message;
+    error.hidden = false;
+  };
+  const syncPreviousDraft = () => {
+    const { primary } = readComparisonPeriods();
+    if (mode.value === "previous" && startValid(primary)) {
+      writeComparisonPeriod(previousPeriod(primary.start, primary.end));
+    }
+  };
+
+  form.addEventListener("input", (event) => {
+    error.hidden = true;
+    if (event.target.matches("#compare-from, #compare-to")) mode.value = "custom";
+    else if (event.target.matches("#compare-primary-from, #compare-primary-to")) syncPreviousDraft();
+  });
+  mode.onchange = () => {
+    error.hidden = true;
+    syncPreviousDraft();
+  };
+  $("compare-swap").onclick = () => {
+    const { primary, comparison } = readComparisonPeriods();
+    if (!startValid(primary) || !startValid(comparison)) {
+      return showComparisonError("Enter valid start and end dates in both periods before swapping.");
+    }
+    mode.value = "custom";
+    $("compare-primary-from").value = comparison.start;
+    $("compare-primary-to").value = comparison.end;
+    writeComparisonPeriod(primary);
+    error.hidden = true;
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    const { primary, comparison } = readComparisonPeriods();
+    if (!startValid(primary)) return showComparisonError("Period A must end after it starts.");
+    if (!startValid(comparison)) return showComparisonError("Period B must end after it starts.");
+    if (Math.max(durationMs(primary), durationMs(comparison)) > 1100 * dayLength)
+      return showComparisonError("Choose periods of 1,100 days or fewer.");
+
+    const samePrimary = primary.start === state.start && primary.end === state.end;
+    state.autoCompare = mode.value === "previous";
+    state.compare = comparison;
+    setRange(primary.start, primary.end, samePrimary ? state.activeRange : "");
+  };
 }
 
 function windowSnapshot() {
@@ -1727,33 +1788,7 @@ function wire() {
     syncComparison();
     refreshActive();
   };
-  $("compare-form").onsubmit = (event) => {
-    event.preventDefault();
-    const invalidComparison = (message) => {
-      $("comparison-error").textContent = message;
-      $("comparison-error").hidden = false;
-    };
-    if (time($("compare-from").value) >= time($("compare-to").value))
-      return invalidComparison("The comparison end must come after its start.");
-    if (
-      time($("compare-to").value) - time($("compare-from").value) >
-      1100 * dayLength
-    )
-      return invalidComparison("Choose a comparison of 1,100 days or fewer.");
-    state.compare = {
-      start: $("compare-from").value,
-      end: $("compare-to").value,
-    };
-    state.autoCompare = false;
-    syncComparison();
-    refreshActive();
-  };
-  $("compare-previous").onclick = () => {
-    state.compare = previousPeriod();
-    state.autoCompare = true;
-    syncComparison();
-    refreshActive();
-  };
+  wireComparison();
   $("model-disclosure").addEventListener("toggle", drawBacktest);
   document
     .querySelectorAll(".close-dialog")

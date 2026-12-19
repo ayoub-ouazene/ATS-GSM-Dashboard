@@ -2034,15 +2034,33 @@ dialog::backdrop {
 .forecast-grid .map-panel { display: flex; flex-direction: column; }
 .forecast-grid .forecast-map { flex: 1 0 auto; min-height: clamp(310px, 43vh, 500px); }
 .timeline-panel .panel-heading { min-height: 63px; padding-block: 12px; }
-.compare-form { padding: 10px 12px; border-radius: 3px; }
-.comparison-mode { align-self: center; margin: 0; padding-right: 4px; font-size: 12px; font-weight: 750; }
+.compare-form { display: grid; gap: 10px; padding: 12px; border-radius: 3px; }
+.compare-windows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.compare-window {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.compare-window legend { padding: 0 4px; font-size: 12px; font-weight: 750; }
+.compare-actions { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px; }
+.compare-actions .primary { margin-left: auto; }
 .compare-form label {
   display: grid;
   gap: 5px;
   font: 650 10px var(--numeric);
   letter-spacing: .06em;
 }
-.compare-form input { font: 500 13px var(--interface); letter-spacing: 0; }
+.compare-form input, .compare-form select {
+  width: 100%;
+  min-width: 0;
+  font: 500 13px var(--interface);
+  letter-spacing: 0;
+}
 #comparison-error { color: var(--text); font-weight: 700; }
 .timeline-legend i {
   background: repeating-linear-gradient(130deg, var(--chart-gap) 0 1px, var(--inset) 1px 4px);
@@ -2161,14 +2179,8 @@ dialog::backdrop {
   .page-header { min-height: auto; padding-block: 21px 15px; }
   #overview-metrics .metric { padding-block: 6px; }
   .timeline-panel .panel-heading { flex-wrap: wrap; }
-  .compare-form {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: end;
-  }
-  .compare-form .comparison-mode,
-  .compare-form .control-note { grid-column: 1 / -1; }
-  .compare-form input { min-width: 0; width: 100%; }
+  .compare-windows { grid-template-columns: minmax(0, 1fr); }
+  .compare-actions .primary { margin-left: 0; }
   .timeline-plots.is-comparing { grid-template-columns: minmax(0, 1fr); }
   .timeline-plot + .timeline-plot { border-left: 0; border-top: 1px solid var(--line); }
   .coverage-layout { grid-template-columns: minmax(0, 1fr); }
