@@ -1,7 +1,7 @@
 const french = {
-  "Open JSON on map": "Afficher un JSON sur la carte",
-  "Select a GSM event file to plot its start locations. The file stays in your browser.": "Choisissez un fichier d’événements GSM pour afficher ses points de départ. Le fichier reste dans votre navigateur.",
-  "Choose JSON file": "Choisir un fichier JSON",
+  "Import JSON to map": "Importer un JSON sur la carte",
+  "Select a GSM event file to plot its start locations. The file stays in your browser and does not change archive totals.": "Choisissez un fichier d’événements GSM pour afficher ses points de départ. Le fichier reste dans votre navigateur et ne modifie pas les totaux de l’archive.",
+  "Import JSON file": "Importer un fichier JSON",
   "Clear preview": "Effacer l’aperçu",
   "JSON event file": "Fichier JSON d’événements",
   "Uploaded event start locations": "Points de départ des événements du fichier",
@@ -11,7 +11,6 @@ const french = {
   "Map points": "Points sur la carte",
   "Invalid JSON file.": "Fichier JSON invalide.",
   "Import reports": "Importer des rapports",
-  "Imports are disabled for this session.": "Les imports sont désactivés pour cette session.",
   "Choose a dated CSV, a ZIP of dated reports, or a JSON array of events with the same field names as the CSV. Verify the file before adding new report days.": "Choisissez un CSV daté, un ZIP de rapports datés ou un tableau JSON d’événements avec les mêmes champs que le CSV. Vérifiez le fichier avant d’ajouter de nouveaux jours.",
   "Report file": "Fichier de rapport",
   "Verify file": "Vérifier le fichier",

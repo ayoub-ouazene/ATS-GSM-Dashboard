@@ -529,11 +529,11 @@ export default function DashboardMarkup() {
           <section className="panel json-preview" aria-labelledby="json-preview-title">
             <div className="json-preview-heading">
               <div>
-                <h2 id="json-preview-title">Open JSON on map</h2>
-                <p>Select a GSM event file to plot its start locations. The file stays in your browser.</p>
+                <h2 id="json-preview-title">Import JSON to map</h2>
+                <p>Select a GSM event file to plot its start locations. The file stays in your browser and does not change archive totals.</p>
               </div>
               <div className="json-preview-actions">
-                <button id="json-preview-pick" type="button" className="primary">Choose JSON file</button>
+                <button id="json-preview-pick" type="button" className="primary">Import JSON file</button>
                 <input id="json-preview-file" type="file" accept=".json,application/json" aria-label="JSON event file" hidden />
                 <button id="json-preview-clear" type="button" className="secondary" hidden>Clear preview</button>
               </div>
@@ -544,9 +544,8 @@ export default function DashboardMarkup() {
               <div id="json-preview-map" className="map" aria-label="Uploaded event start locations" />
             </div>
           </section>
-          <details id="archive-import" className="panel disclosure archive-import">
+          <details id="archive-import" className="panel disclosure archive-import" hidden>
             <summary>Import reports<i data-lucide="chevron-down" /></summary>
-            <p id="archive-import-disabled" className="disclosure-note">Imports are disabled for this session.</p>
             <form id="archive-import-form" hidden>
               <p>Choose a dated CSV, a ZIP of dated reports, or a JSON array of events with the same field names as the CSV. Verify the file before adding new report days.</p>
               <div className="archive-import-controls">

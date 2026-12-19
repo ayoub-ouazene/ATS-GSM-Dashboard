@@ -2000,7 +2000,6 @@ async function initialize() {
     const canImport = state.meta.imports_enabled &&
       ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
     $("archive-import-form").hidden = !canImport;
-    $("archive-import-disabled").hidden = canImport;
     $("archive-import").hidden = !canImport;
     setDatasetLabel();
     const [geo, wilayas] = await Promise.all([earth, wilayaData]);
