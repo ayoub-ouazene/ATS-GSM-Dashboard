@@ -1469,6 +1469,124 @@ function wireArchiveImport() {
   appendButton.onclick = () => void submit("append");
 }
 
+function wireJsonPreview() {
+  const picker = $("json-preview-file");
+  const choose = $("json-preview-pick");
+  const clear = $("json-preview-clear");
+  const results = $("json-preview-results");
+  const status = $("json-preview-status");
+  const fields = ["EventDescription", "EventStartDate", "EventStartTime", "EventEndDate",
+    "EventEndTime", "TotalDuration", "StartLongLat", "EndLongLat"];
+  let previewMap;
+  let pointsLayer;
+  let selection = 0;
+
+  function reset() {
+    selection++;
+    picker.value = "";
+    pointsLayer?.clearLayers();
+    results.hidden = true;
+    clear.hidden = true;
+    status.textContent = "";
+    status.dataset.error = "false";
+  }
+
+  choose.onclick = () => picker.click();
+  clear.onclick = reset;
+  picker.onchange = async () => {
+    const file = picker.files?.[0];
+    if (!file) return;
+    const current = ++selection;
+    pointsLayer?.clearLayers();
+    results.hidden = true;
+    clear.hidden = false;
+    status.dataset.error = "false";
+    status.textContent = state.locale === "fr" ? "Lecture du fichier…" : "Reading file…";
+    try {
+      const payload = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      if (current !== selection) return;
+      const events = Array.isArray(payload) ? payload : payload?.events;
+      if (!Array.isArray(events) || !events.length)
+        throw new Error("Choose a nonempty JSON array of GSM events or an object with an events array.");
+      const coordinates = [];
+      let unmapped = 0;
+      for (let index = 0; index < events.length; index++) {
+        const event = events[index];
+        if (!event || typeof event !== "object" || Array.isArray(event))
+          throw new Error(`Event ${index + 1} must be an object.`);
+        const missing = fields.filter((field) => !(field in event));
+        if (missing.length)
+          throw new Error(`Event ${index + 1} is missing: ${missing.join(", ")}.`);
+        const value = event.StartLongLat;
+        const match = typeof value === "string" &&
+          /^\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*$/.exec(value);
+        const lon = match ? Number(match[1]) : NaN;
+        const lat = match ? Number(match[2]) : NaN;
+        if (!Number.isFinite(lon) || !Number.isFinite(lat) ||
+            Math.abs(lon) > 180 || Math.abs(lat) > 90 || (lon === 0 && lat === 0)) {
+          unmapped++;
+          continue;
+        }
+        coordinates.push([lat, lon]);
+      }
+
+      // Group repeated coordinates; widen the grid only when a large file needs it.
+      let cellSize = 0;
+      let grouped;
+      do {
+        grouped = new Map();
+        for (const [lat, lon] of coordinates) {
+          const key = cellSize
+            ? `${Math.floor(lat / cellSize)},${Math.floor(lon / cellSize)}`
+            : `${lat},${lon}`;
+          const group = grouped.get(key) || { lat: 0, lon: 0, count: 0 };
+          group.lat += lat;
+          group.lon += lon;
+          group.count++;
+          grouped.set(key, group);
+        }
+        if (grouped.size > 3000) cellSize = cellSize ? cellSize * 2 : 0.05;
+      } while (grouped.size > 3000);
+
+      $("json-preview-metrics").innerHTML = [
+        ["File", file.name], ["Events", number(events.length)],
+        ["Mapped starts", number(coordinates.length)], ["Unmapped starts", number(unmapped)],
+        ["Map points", number(grouped.size)],
+      ].map(([label, value]) => `<div><dt>${tr(label)}</dt><dd>${esc(value)}</dd></div>`).join("");
+      results.hidden = false;
+      if (!previewMap) {
+        previewMap = mapObject("json-preview-map", { scrollWheelZoom: false });
+        pointsLayer = L.layerGroup().addTo(previewMap);
+      }
+      const bounds = [];
+      for (const group of grouped.values()) {
+        const lat = group.lat / group.count;
+        const lon = group.lon / group.count;
+        bounds.push([lat, lon]);
+        L.circleMarker([lat, lon], {
+          radius: Math.min(14, 4 + Math.sqrt(group.count) * 1.5),
+          color: "#ffffff", weight: 1, fillColor: "#0b9ead", fillOpacity: 0.85,
+        }).bindTooltip(`${esc(areaName({ lat, lon }))} · ${number(group.count)} ${tr("events")}`)
+          .addTo(pointsLayer);
+      }
+      requestAnimationFrame(() => {
+        previewMap.invalidateSize();
+        if (bounds.length) previewMap.fitBounds(bounds, {
+          maxZoom: 6, padding: [28, 28], animate: false,
+        });
+        else resetExtent(previewMap);
+      });
+      status.textContent = state.locale === "fr"
+        ? `${file.name} : ${number(coordinates.length)} départs affichés sur ${number(events.length)} événements.`
+        : `${file.name}: showing ${number(coordinates.length)} start locations from ${number(events.length)} events.`;
+    } catch (error) {
+      if (current !== selection) return;
+      status.dataset.error = "true";
+      status.textContent = error instanceof SyntaxError ? tr("Invalid JSON file.") : error.message;
+    }
+  };
+}
+
 async function loadForecast() {
   if (state.forecast) {
     requestAnimationFrame(() => {
@@ -1709,6 +1827,7 @@ function setDatasetLabel() {
 
 function wire() {
   wireArchiveImport();
+  wireJsonPreview();
   $("language-toggle").onclick = () => {
     state.locale = state.locale === "fr" ? "en" : "fr";
     localStorage.setItem("ats-locale", state.locale);
@@ -1882,6 +2001,7 @@ async function initialize() {
       ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
     $("archive-import-form").hidden = !canImport;
     $("archive-import-disabled").hidden = canImport;
+    $("archive-import").hidden = !canImport;
     setDatasetLabel();
     const [geo, wilayas] = await Promise.all([earth, wilayaData]);
     state.places = geo?.places || [];

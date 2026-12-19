@@ -2148,6 +2148,18 @@ dialog::backdrop {
 .coverage-key .missing-day { border-style: dashed; }
 .coverage-key .outside { background: var(--inset); border-color: transparent; }
 .archive-import { margin: 0 0 14px; }
+.json-preview { margin: 0 0 14px; overflow: hidden; }
+.json-preview-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding: 16px; }
+.json-preview-heading h2 { margin: 0 0 4px; font-size: 17px; }
+.json-preview-heading p { margin: 0; color: var(--muted); font-size: 12px; }
+.json-preview-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#json-preview-status:not(:empty) { margin: 0; padding: 0 16px 14px; font-size: 12px; color: var(--muted); }
+#json-preview-status[data-error="true"] { color: var(--text); font-weight: 700; }
+#json-preview-results { border-top: 1px solid var(--line); }
+#json-preview-metrics { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 0; padding: 12px 16px; }
+#json-preview-metrics dt { font-size: 11px; color: var(--muted); }
+#json-preview-metrics dd { margin: 3px 0 0; font: 600 13px var(--numeric); overflow-wrap: anywhere; }
+#json-preview-map { height: clamp(340px, 48vh, 540px); }
 .archive-import form { padding: 0 16px 15px; }
 .archive-import form > p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
 .archive-import-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

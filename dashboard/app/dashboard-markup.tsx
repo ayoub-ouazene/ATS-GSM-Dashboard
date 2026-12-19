@@ -526,6 +526,24 @@ export default function DashboardMarkup() {
         </section>
         <section id={"view-quality"} className={"view"} aria-label={"Data quality and report availability"} hidden={true}>
           <div id={"quality-metrics"} className={"metrics-strip"} aria-label={"Archive quality summary"} />
+          <section className="panel json-preview" aria-labelledby="json-preview-title">
+            <div className="json-preview-heading">
+              <div>
+                <h2 id="json-preview-title">Open JSON on map</h2>
+                <p>Select a GSM event file to plot its start locations. The file stays in your browser.</p>
+              </div>
+              <div className="json-preview-actions">
+                <button id="json-preview-pick" type="button" className="primary">Choose JSON file</button>
+                <input id="json-preview-file" type="file" accept=".json,application/json" aria-label="JSON event file" hidden />
+                <button id="json-preview-clear" type="button" className="secondary" hidden>Clear preview</button>
+              </div>
+            </div>
+            <p id="json-preview-status" role="status" />
+            <div id="json-preview-results" hidden>
+              <dl id="json-preview-metrics" />
+              <div id="json-preview-map" className="map" aria-label="Uploaded event start locations" />
+            </div>
+          </section>
           <details id="archive-import" className="panel disclosure archive-import">
             <summary>Import reports<i data-lucide="chevron-down" /></summary>
             <p id="archive-import-disabled" className="disclosure-note">Imports are disabled for this session.</p>
