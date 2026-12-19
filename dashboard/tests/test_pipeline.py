@@ -103,6 +103,50 @@ class ForecastTests(unittest.TestCase):
 
 
 class ArchiveImportTests(unittest.TestCase):
+    def test_json_preview_append_and_subsequent_upload(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder / '01-03-2024.csv'
+            database = folder / 'test.duckdb'
+            fields = list(FIELDS.values())
+
+            def event(day, longitude):
+                return dict(zip(fields, [
+                    'Signal GSM < 30%', day, '00:00:00', day, '00:01:00',
+                    '00:01:00', f'{longitude},36', f'{longitude},36',
+                ]))
+
+            with source.open('w', encoding='utf-8', newline='') as report:
+                writer = csv.DictWriter(report, fields)
+                writer.writeheader()
+                writer.writerow(event('01/03/2024', 3))
+            build(source, database, 'demo', 2)
+            client = create_app(database, enable_imports=True).test_client()
+
+            def upload(action, payload):
+                return client.post(
+                    f'/api/import/{action}',
+                    data={'archive': (BytesIO(json.dumps(payload).encode()), 'new-reports.json')},
+                    headers={'X-Archive-Import': '1'},
+                )
+
+            content = [event('2024-04-01', 5), event('02/04/2024', 6)]
+            self.assertEqual(upload('append', [content[0], {}]).status_code, 400)
+            preview = upload('verify', content)
+            self.assertEqual(preview.status_code, 200, preview.get_json())
+            self.assertEqual(preview.get_json()['preview']['reports'], 2)
+            self.assertEqual(client.get('/api/meta').get_json()['event_rows'], 1)
+            result = upload('append', content)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            self.assertEqual(result.get_json()['metadata']['days'], ['2024-03-01', '2024-04-01', '2024-04-02'])
+            self.assertEqual(upload('append', content).status_code, 400)
+
+            later = {'reportDate': '2024-04-03', 'events': [event('2024-04-03', 7)]}
+            result = upload('append', later)
+            self.assertEqual(result.status_code, 200, result.get_json())
+            self.assertEqual(result.get_json()['metadata']['event_rows'], 4)
+            self.assertEqual(result.get_json()['metadata']['days'][-1], '2024-04-03')
+
     def test_preview_append_and_reject_conflicts(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory)

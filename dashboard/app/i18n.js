@@ -12,7 +12,7 @@ const french = {
   "Invalid JSON file.": "Fichier JSON invalide.",
   "Import reports": "Importer des rapports",
   "Imports are disabled for this session.": "Les imports sont désactivés pour cette session.",
-  "Choose a dated CSV or a ZIP of dated reports. Verify the file before adding new report days.": "Choisissez un CSV daté ou un ZIP de rapports datés. Vérifiez le fichier avant d’ajouter de nouveaux jours.",
+  "Choose a dated CSV, a ZIP of dated reports, or a JSON array of events with the same field names as the CSV. Verify the file before adding new report days.": "Choisissez un CSV daté, un ZIP de rapports datés ou un tableau JSON d’événements avec les mêmes champs que le CSV. Vérifiez le fichier avant d’ajouter de nouveaux jours.",
   "Report file": "Fichier de rapport",
   "Verify file": "Vérifier le fichier",
   "Append reports": "Ajouter les rapports",

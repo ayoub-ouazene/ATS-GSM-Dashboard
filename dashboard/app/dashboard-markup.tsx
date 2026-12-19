@@ -548,10 +548,10 @@ export default function DashboardMarkup() {
             <summary>Import reports<i data-lucide="chevron-down" /></summary>
             <p id="archive-import-disabled" className="disclosure-note">Imports are disabled for this session.</p>
             <form id="archive-import-form" hidden>
-              <p>Choose a dated CSV or a ZIP of dated reports. Verify the file before adding new report days.</p>
+              <p>Choose a dated CSV, a ZIP of dated reports, or a JSON array of events with the same field names as the CSV. Verify the file before adding new report days.</p>
               <div className="archive-import-controls">
                 <label htmlFor="archive-file">Report file</label>
-                <input id="archive-file" type="file" accept=".csv,.zip" required />
+                <input id="archive-file" type="file" accept=".csv,.zip,.json" required />
                 <button id="archive-verify" type="submit" className="secondary">Verify file</button>
               </div>
               <p id="archive-import-status" role="status" />

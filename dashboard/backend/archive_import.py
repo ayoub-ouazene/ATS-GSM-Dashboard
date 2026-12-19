@@ -1,14 +1,82 @@
 """Validate and append new dated GSM reports to an existing prepared archive."""
 
+from collections import defaultdict
+import csv
+from datetime import datetime
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from .prepare import build_database, refresh_stats
+from .prepare import FIELDS, build_database, refresh_stats
 
 
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+REPORT_FIELDS = tuple(FIELDS.values())
+NULLABLE_FIELDS = {'TotalDuration', 'StartLongLat', 'EndLongLat'}
+
+
+def json_report_date(value, field):
+    if isinstance(value, str):
+        date_format = '%d/%m/%Y' if '/' in value else '%Y-%m-%d'
+        try:
+            day = datetime.strptime(value.strip(), date_format).date()
+            if 2000 <= day.year <= 2099:
+                return day
+        except ValueError:
+            pass
+    raise ValueError(f'{field}: use a valid date in YYYY-MM-DD or DD/MM/YYYY format (2000–2099).')
+
+
+def stage_json_reports(source, folder):
+    """Convert GSM event objects into dated inputs for the existing report pipeline."""
+    try:
+        payload = json.loads(source.read_text(encoding='utf-8-sig'))
+    except UnicodeError as error:
+        raise ValueError('JSON must use UTF-8 encoding.') from error
+    except (ValueError, RecursionError) as error:
+        raise ValueError('The upload contains invalid JSON.') from error
+
+    explicit_day = None
+    if isinstance(payload, dict) and 'events' in payload:
+        if 'reportDate' in payload:
+            explicit_day = json_report_date(payload['reportDate'], 'reportDate')
+        payload = payload['events']
+    if not isinstance(payload, list) or (not payload and explicit_day is None):
+        raise ValueError('Provide a JSON array of GSM event objects or an object with reportDate and events.')
+
+    reports = defaultdict(list)
+    if explicit_day is not None:
+        reports[explicit_day] = []
+    for index, event in enumerate(payload, 1):
+        label = f'JSON event {index}'
+        if not isinstance(event, dict):
+            raise ValueError(f'{label} must be an object.')
+        missing = set(REPORT_FIELDS) - event.keys()
+        if missing:
+            raise ValueError(f'{label}: missing fields: {", ".join(sorted(missing))}.')
+        for field in REPORT_FIELDS:
+            value = event[field]
+            if not isinstance(value, str) and not (value is None and field in NULLABLE_FIELDS):
+                raise ValueError(f'{label}: {field} must be a string' + (' or null.' if field in NULLABLE_FIELDS else '.'))
+
+        start = json_report_date(event['EventStartDate'], f'{label} EventStartDate')
+        end = json_report_date(event['EventEndDate'], f'{label} EventEndDate')
+        event['EventStartDate'] = start.strftime('%d/%m/%Y')
+        event['EventEndDate'] = end.strftime('%d/%m/%Y')
+        reports[explicit_day or start].append(event)
+
+    if len(reports) > 1_100:
+        raise ValueError('The JSON exceeds 1,100 report dates.')
+    folder.mkdir()
+    for day, events in reports.items():
+        path = folder / day.strftime('%d-%m-%Y.csv')
+        with path.open('w', encoding='utf-8', newline='') as report:
+            writer = csv.DictWriter(report, REPORT_FIELDS, extrasaction='ignore')
+            writer.writeheader()
+            writer.writerows(events)
+    return folder
 
 
 def archive_revision(db):
@@ -65,13 +133,15 @@ def import_reports(connect, upload, *, append=False):
     # The original name is only used to extract the report date, never as a path.
     name = Path((upload.filename or '').replace('\\', '/')).name
     suffix = Path(name).suffix.lower()
-    if suffix not in {'.csv', '.zip'}:
-        raise ValueError('Select a dated CSV report or a ZIP of dated CSV reports.')
+    if suffix not in {'.csv', '.zip', '.json'}:
+        raise ValueError('Select a dated CSV report, a ZIP of dated CSV reports, or a JSON file of GSM events.')
     with TemporaryDirectory(prefix='ats-import-') as work:
         source = Path(work) / ('upload' + suffix)
         upload.save(source)
         if source.stat().st_size > MAX_UPLOAD_BYTES:
             raise ValueError('The upload exceeds the 32 MiB limit.')
+        if suffix == '.json':
+            source = stage_json_reports(source, Path(work) / 'reports')
         staged = Path(work) / 'stage.duckdb'
         try:
             build_database(source, staged, 'import', 2, strict=True, source_name=name)

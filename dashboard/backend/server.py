@@ -214,7 +214,7 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False, 
         try:
             upload = request.files.get('archive')
             if not upload:
-                raise ValueError('Select a CSV or ZIP file.')
+                raise ValueError('Select a CSV, ZIP, or JSON report file.')
             append = action == 'append'
             report = import_reports(connect, upload, append=append)
             if append:
@@ -322,7 +322,7 @@ if __name__ == '__main__':
     cli.add_argument('--db', type=Path, default=DEFAULT_DB)
     cli.add_argument('--forecast', type=Path)
     cli.add_argument('--port', type=int, default=8050)
-    cli.add_argument('--enable-imports', action='store_true', help='Allow local CSV and ZIP imports')
+    cli.add_argument('--enable-imports', action='store_true', help='Allow local CSV, ZIP, and JSON imports')
     args = cli.parse_args()
     serve(create_app(args.db, args.forecast, enable_imports=args.enable_imports),
           host='127.0.0.1', port=args.port, threads=4, max_request_body_size=MAX_UPLOAD_BYTES + 1024 * 1024)
