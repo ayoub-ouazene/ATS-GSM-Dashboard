@@ -14,13 +14,14 @@ from backend.server import create_app
 ROOT = Path(__file__).resolve().parent
 HOSTED = ROOT / 'hosted_data'
 PUBLIC = ROOT / 'public'
+SITE = HOSTED / 'site'
 app = create_app(HOSTED / 'demo.duckdb', documents=HOSTED)
 
 
 @lru_cache(maxsize=1)
 def page_policy():
     # Permit only the inline bootstrap scripts emitted by the Next.js export.
-    html = (PUBLIC / 'index.html').read_text(encoding='utf-8')
+    html = (SITE / 'index.html').read_text(encoding='utf-8')
     scripts = re.findall(r'<script\b[^>]*>(.*?)</script>', html, re.DOTALL)
     hashes = ' '.join(f"'sha256-{b64encode(sha256(script.encode()).digest()).decode()}'"
                       for script in scripts if script)
@@ -31,14 +32,14 @@ def page_policy():
 
 @app.get('/')
 def dashboard():
-    response = send_from_directory(PUBLIC, 'index.html')
+    response = send_from_directory(SITE, 'index.html')
     response.headers['Content-Security-Policy'] = page_policy()
     return response
 
 
 @app.get('/_next/<path:asset>')
 def next_asset(asset):
-    return send_from_directory(PUBLIC / '_next', asset)
+    return send_from_directory(SITE / '_next', asset, max_age=31_536_000)
 
 
 @app.get('/static/<path:asset>')

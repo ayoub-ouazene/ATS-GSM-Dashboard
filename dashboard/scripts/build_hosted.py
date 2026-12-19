@@ -32,10 +32,9 @@ def main():
     subprocess.run([npm, 'run', 'build'], cwd=ROOT, check=True,
                    env={**os.environ, 'SIGNAL_ATLAS_HOSTED_EXPORT': '1'})
     output = ROOT / 'out'
-    public = ROOT / 'public'
-    shutil.copytree(output / '_next', public / '_next', dirs_exist_ok=True)
-    for name in ('index.html', '404.html'):
-        shutil.copyfile(output / name, public / name)
+    site = hosted / 'site'
+    shutil.copytree(output / '_next', site / '_next', dirs_exist_ok=True)
+    shutil.copyfile(output / 'index.html', site / 'index.html')
 
 
 if __name__ == '__main__':
