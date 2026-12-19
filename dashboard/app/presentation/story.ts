@@ -82,7 +82,7 @@ export const slides: Slide[] = [
     title: "Expose reporting gaps before comparing totals.",
     text: "The live sequence opens the coverage calendar and selects a month with missing reports.",
     visual: "quality",
-    notes: "The official calendar covers 13 months and preserves both the October and November 2023 gaps. The live synthetic demonstration has its own reporting gaps. A day without a file stays visible in the calendar; timeline hatching carries that warning into historical analysis. The local importer separately previews schema and overlap checks before appending reports in one transaction.",
+    notes: "The official calendar covers 13 months and preserves both the October and November 2023 gaps. The live synthetic demonstration mirrors that report calendar while all event records remain fictional. A day without a file stays visible in the calendar; timeline hatching carries that warning into historical analysis. The local importer separately previews schema and overlap checks before appending reports in one transaction.",
   },
   {
     chapter: "03 / MODEL",

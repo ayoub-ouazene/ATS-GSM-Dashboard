@@ -23,18 +23,20 @@ def create(output):
     areas = [(36.75,3.06,55), (35.70,-.63,40), (36.36,6.61,36), (35.56,6.17,25),
              (36.88,7.76,17), (34.67,3.26,25), (32.49,3.68,23), (31.94,5.32,34),
              (27.87,-.28,13), (33.81,2.88,16), (36.19,5.41,23), (34.87,-1.32,20)]
-    first = date(2024,1,1)
+    # Mirror the official archive's report calendar while keeping every event fictional.
+    first = date(2023, 3, 1)
+    last_report = date(2024, 3, 30)
     output.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(output, 'w', compression=ZIP_DEFLATED) as archive:
-        for index in range(131):
-            if 41 <= index <= 50:
-                continue
+        for index in range((last_report - first).days + 1):
             day = first + timedelta(days=index)
+            if date(2023, 10, 1) <= day <= date(2023, 11, 30) or day == date(2023, 12, 15):
+                continue
             buf = StringIO()
             writer = csv.writer(buf)
             writer.writerow(FIELDS.values())
             for zone, (latitude,longitude,volume) in enumerate(areas):
-                activity = (1.0 if day.weekday() < 5 else .57) * (1.4 if 100 <= index <= 105 and zone in (0,3) else 1)
+                activity = (1.0 if day.weekday() < 5 else .57) * (1.4 if 25 <= (last_report - day).days <= 30 and zone in (0,3) else 1)
                 for _ in range(rng.poisson(volume*activity)):
                     start = datetime.combine(day,time()) + timedelta(seconds=int(rng.integers(0,86400)))
                     length = max(12,int(rng.lognormal(5.3+zone*.03,1.0)))

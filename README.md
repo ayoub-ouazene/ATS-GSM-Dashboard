@@ -39,7 +39,7 @@ npm ci
 
 ### 2. Prepare an archive
 
-**Synthetic demo.** Generates fictional reports, including report gaps and GPS flags. The forecast step is optional.
+**Synthetic demo.** Generates fictional events and GPS flags across the official archive's 13-month report calendar, including the October–November 2023 gap and the missing report on 15 December 2023. The report dates mirror the source calendar; event counts and model results are synthetic. The forecast step is optional.
 
 ```sh
 python -m scripts.make_demo
