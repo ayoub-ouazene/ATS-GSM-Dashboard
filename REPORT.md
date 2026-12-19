@@ -1,100 +1,208 @@
 # ATS GSM Observatory
 
-## Methodology and design report for HAICK 2026
+**HAICK 2026 Spatio-Temporal GSM Data Visualization Challenge**
 
-ATS GSM Observatory helps a telecom operator decide which recorded low-signal clusters deserve investigation. The application combines a map, historical comparison, event inspection, report coverage and a forecast of logged events. It is designed for a local live demonstration and runs from the public code with either the private competition archive or a fictional preview dataset. [Official challenge brief](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview)
+Unified data audit, methodology, interface design, model evaluation, and demonstration guide.
 
-### 1. Exploration and hypotheses
+[Setup and run commands](README.md) · [Implementation](dahboard/)
 
-The first hypothesis was that frequent short signal drops and a few sustained drops would suggest different investigation priorities. This led to separate measures for event frequency, total event time and mean event time. The second was that isolated peaks could reflect fleet activity, calendar coverage, or a GPS artifact. This led to a report calendar, explicit sparse-cell styling, and interval-level GPS review. The third was that recent and weekly activity might predict next-day recorded counts and accumulated event minutes for well-observed areas. We evaluated that question against simple references and kept the targets tied to what the dataset actually records.
+## Executive summary
 
-We read the official Kaggle schema and checked the full ZIP manifest. The source contains comma- and semicolon-delimited CSVs, including a schema variant with an extra `EventType` field. The data is an event log with a signal threshold of 30%. It has no fleet exposure denominator. An empty area can represent normal signal, an unvisited area, or a gap in reporting. Two endpoints can suggest movement, while the exact route and device history are unavailable. A segment with nearby endpoints can also come from a vehicle that moved and returned. [Kaggle data schema](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data)
+ATS GSM Observatory is a local investigation tool for fleet reports of GSM signal below 30%. It maps where logged drops **started**, compares their frequency and duration across periods, and lets an operator inspect individual intervals. It also shows report gaps, GPS flags, a historical next-day forecast, and unusual increases. The files lack normal-signal observations, a device identifier, and a measure of fleet exposure. A blank map area cannot establish good coverage.
 
-### 2. Reproducible data pipeline
+The processed archive contains 334 daily files, 16,113,835 input rows, and 16,113,726 retained event intervals. Reports cover dates from 1 March 2023 through 30 March 2024, with 62 dates lacking a daily file. The longest gap spans all 61 days of October and November 2023. Of the retained events, 3,403,239 (21.12%) have no usable starting coordinate. The map therefore represents a smaller spatial subset than the archive-wide timeline. The median interval lasts 110 seconds. Recorded starts and report availability vary markedly over the week. These observations led to H3 aggregation, separate frequency and time encodings, explicit report coverage, a data-quality page, and cautious comparison language.
 
-- **Ingestion.** `prepare.py` reads daily CSVs from the ZIP or an extracted folder, detects the delimiter from each header, processes Arrow batches, and writes a DuckDB database. It determines supplied dates from report filenames. A standalone file with an unrecognized name falls back to recorded start dates.
-- **Event definition.** The pipeline keeps records described as GSM signal below 30%. It parses the start and end timestamp in the source clock. Missing or reversed times are counted and excluded. Dates use the original reporting clock because the files do not establish a timezone. Identical rows are retained because the dataset has no device or event ID to establish that identical records describe the same incident.
-- **Interval accounting.** A window is start-inclusive and end-exclusive. Event counters in the headline show intervals overlapping the window, while the historical frequency chart counts starts. Durations are clipped to the overlap with each displayed bucket or period. An interval from 23:55 to 00:10 contributes five event-minutes to one day and ten to the next. Distinct events can overlap in time, so totals represent summed event time. A zero-length interval can still contribute a start.
-- **Coordinate checks.** We parse longitude before latitude, check geographic bounds, and flag the 0,0 placeholder. A valid start can be mapped even when the end is missing or suspicious. Records with no valid start still appear in temporal counts and the event explorer. A straight-line gap of at least 500 m that implies more than 140 km/h or takes zero seconds triggers a possible drift flag. An unflagged gap of at least 300 m is classified as likely moving. A difference between elapsed and supplied duration is flagged when it exceeds both 60 seconds and 10% of elapsed time. The time and GPS heuristics flag records for review and use author-selected thresholds.
-- **Spatial aggregation.** A record belongs to the H3 cell containing its start. Leaflet zoom levels select H3 resolutions 3 through 8. At detailed views queries filter around the visible map with padding so panning shows adjacent areas. The map requests at most 1,000 displayed cells and discloses truncation. Offline Natural Earth boundaries provide public geographic context. [H3 documentation](https://h3geo.org/docs/api/indexing/) · [Natural Earth terms](https://www.naturalearthdata.com/about/terms-of-use/)
+Two gradient-boosted tree models estimate the next day's recorded event starts and event minutes in 48 historically active H3 areas. They were selected on a chronological validation split and evaluated on a later untouched test split. The same-day-last-week baseline achieved lower mean absolute error for both targets on the test split. The dashboard displays the selected model and the baseline scores. The official forecast is a historical replay for 31 March 2024 using reports through 30 March 2024.
 
-### 3. Graphical and operator workflow
+## 1. Challenge interpretation and research questions
 
-The map encodes frequency in a teal-to-citron ramp with increasing lightness. Outline width shows mean event time. The map recalculates its logarithmic count scale from the visible cells, with saturation starting near their 95th percentile. The legend shows the current range. Increasing lightness, numeric tooltips, outline widths and dashes give readers ways to interpret the map with limited color perception. Both metrics are available as numbers in the hotspot list and tooltips. Dashed strokes mark areas with fewer than five events. The basemap uses a muted background, offline geographies and zoom-dependent place labels.
+The [official challenge description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview) calls for a multi-scale map of events below 30%, historical exploration down to an hour, inspection of start and end positions and interval duration, management of missingness and GPS uncertainty, and an optional predictive component. The [jury rubric](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation) assigns 35 points to visual encoding, 30 to history, 20 to event bias, 15 to interactivity, and up to 10 bonus points to modeling. The [rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules) require a public repository with processing code and a methodology report, one team Kaggle Writeup, a live demonstration, and confidentiality of the original dataset.
 
-The dashboard links the time window to the map, KPI cards and event explorer. Selecting a hotspot narrows the timeline and event list. The timeline rolls up long periods weekly, medium periods daily, and windows up to 72 hours hourly. Hatching marks buckets with missing or partial report days. Brushing the chart changes the period, and the datetime fields provide a precise keyboard-accessible alternative. A comparison overlays the second period by relative position when both windows have the same bucket size, exposes actual dates in the tooltip, and shows reported-day counts beside changes. A seven-day profile shows average starts per supplied report day for each weekday. When bucket sizes differ, the dashboard shows period totals and explains the difference in scale. Changes in observed counts can reflect changes in fleet activity or report availability.
+We used five working questions to shape the implementation.
 
-The event explorer includes paged results, type and quality filters, clipped and full durations, and start and end detail. The drawn connector is a straight visual link between the supplied endpoints. Area names use nearby settlements for orientation; the H3 cell and endpoints define the actual scope. The quality calendar opens archive-wide hourly activity for supplied and missing dates within the reporting span. Comparison totals link to either period's records. Back navigation restores the original dates and area.
+1. Where do recorded drops cluster when individual points are too dense to inspect?
+2. Are frequent short drops and fewer long drops different operational patterns?
+3. Do apparent changes remain interpretable after accounting for supplied report days?
+4. Can the two recorded endpoints suggest movement, and which cases need GPS review?
+5. Can prior daily counts and durations predict the next day's *logged* activity in observed areas?
 
-The cartographic layout pairs an ivory background with a blue relief map. Regional elevation shading provides geographic context and is hidden at detailed zoom levels. Newsreader sets the headings and summary figures, Manrope the controls, and Geist Mono the map coordinates and chart labels. On desktop the area index sits beside the map. Bars in the index show each value relative to the highest listed value for the selected ranking. The four period totals follow the map. Hovering over or focusing a hotspot in the list opens its map tooltip. Exact dates, weekday patterns, model validation, anomaly records and cleaning diagnostics open on demand. Brief entrance and interaction transitions follow the device’s reduced-motion preference.
+The resulting dashboard is a triage tool. It helps identify records and areas to investigate. It does not assign a causal network diagnosis.
 
-### 4. Predictive analytics and anomaly detection
+## 2. Source data and unit of analysis
 
-`forecast.py` trains two pooled gradient-boosted tree regressors with Poisson loss, one for daily event starts and one for daily event minutes. The model uses a fixed H3 resolution of 5 and up to 48 cells selected by activity before the training cutoff. Inputs include calendar and cell location, lags of 1, 2, 3 and 7 days, trailing means of 3 and 7 days, and a trailing 7-day standard deviation. Lag and rolling features use information from before the predicted date. A date must have seven consecutive prior reported days to participate. Within a supplied daily report a cell without events gets zero recorded starts. Unreported dates stay missing.
+The official schema supplies `EventDescription`, start and end dates and times, `TotalDuration`, and `StartLongLat` and `EndLongLat` as `lon, lat` strings. `EventValue` is optional. The archive also contains a variant with `EventType`. Both optional fields are excluded from the core event definition and visual measures. A row is an interval during which a tracking terminal reported GSM below 30%. It is not a periodic sample of all signal states. [Official data description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data)
 
-Eligible dates are split chronologically into initial training, model selection, interval calibration and final test. For each target, validation MAE selects between boosting, yesterday, the same day last week and the trailing seven-day mean. The candidate ML model is refit on training plus selection dates. The test period is held out from fitting and model selection. Daily test predictions are one-step-ahead and use previously observed test days once they would have become available. No external weather, road-traffic or coverage inputs are used.
+The basic analysis unit is one retained interval. A map cell groups intervals by their **valid starting position**. A time bucket counts **starts in that bucket** and receives the seconds of every interval that overlaps it. The headline's event count counts all intervals that overlap the selected window, including intervals that started earlier. This distinction matters at narrow date ranges. Distinct intervals may overlap in real time, so summed event minutes are an accumulation across records rather than elapsed wall-clock time.
 
-The uncertainty band uses a finite-sample 90% quantile of calibration residuals. We divide each absolute error by the square root of the predicted value, with a minimum denominator of one. The dashboard reverses that scaling for each prediction and clips the lower bound at zero. We report observed holdout coverage because nearby cells and consecutive days are dependent. Parameters, thresholds and cell limits are documented so the same run can be reproduced.
+The archive has no stable device or event ID. We retain identical rows because there is no defensible way to decide that two matching records are duplicates rather than separate devices. The source clock has no established timezone, so we keep its recorded local date and time and do not infer a UTC offset.
 
-The anomaly view scans the last 14 supplied dates for increases in counts or event minutes. It estimates a robust reference from the previous 42 calendar days of available reports, uses weekday-matched observations when four are available, and flags observations at least 3.5 scale units above the reference median after applying a minimum absolute increase. These alerts identify review candidates without labeled incident causes or a measured false-positive rate. The forecast screen links each anomaly to its underlying records. A separate area selector covers every modeled cell. Switching units preserves the selected area, and the seven-day history action opens the observed records leading up to its forecast date.
+## 3. Archive audit and observations
 
-### 5. Validation and limitations
+These results describe the prepared competition archive at `dahboard/data/gsm.duckdb`. They reflect the original archive audit, before any subsequent imports.
 
-#### Official archive audit
+| Audit item | Result | Consequence for the dashboard |
+| --- | ---: | --- |
+| Daily source files | 334 | A report calendar can distinguish supplied dates from gaps. |
+| Raw rows | 16,113,835 | Batch ingestion and database queries are needed for responsive exploration. |
+| Retained below-30% intervals | 16,113,726 | This is the archive-wide event denominator. |
+| Invalid or reversed timestamp pairs | 109 | Count and exclude these from interval analysis. |
+| Unmappable starting coordinates | 3,403,239 (21.12%) | Keep them in time views and show the mapped share separately. |
+| Valid mapped starts | 12,710,487 | Map totals have this smaller scope. |
+| Invalid endpoint or GPS speed flag | 3,446,448 | Make suspect records inspectable instead of silently deleting them. |
+| Intervals crossing midnight | 2,500 | Split their seconds across time buckets. |
+| Zero-duration starts | 4,076 | Keep the start count, with zero event-time contribution. |
+| Supplied-duration mismatch above the chosen tolerance | 0 | The rule is still implemented and documented. |
 
-| Measure | Count |
-| --- | ---: |
-| Supplied daily files | 334 |
-| Input rows | 16,113,835 |
-| Retained event intervals | 16,113,726 |
-| Invalid or reversed timestamp pairs excluded | 109 |
-| Retained events without a mappable start | 3,403,239 |
-| Events with an invalid endpoint or GPS speed flag | 3,446,448 |
-| Intervals spanning midnight | 2,500 |
-| Zero-duration starts | 4,076 |
-| Duration mismatches exceeding the configured tolerance | 0 |
+### 3.1 Report coverage and seasonality
 
-The supplied report dates run from 1 March 2023 through 30 March 2024. The final interval end falls on 31 March 2024. Within the supplied reporting span, 62 calendar days have no daily file. About 21.1% of retained events have no usable start coordinate, so the map and the full-archive counts have different spatial scope. The optional `EventValue` and additional `EventType` column were unnecessary to define or measure these event intervals.
+The inclusive reporting span contains 396 calendar dates. The 334 supplied dates leave 62 without a daily file. There are two missing runs, 1 October–30 November 2023 (61 dates) and 15 December 2023 (one date). A quiet or empty bucket during a missing-report period carries a different meaning from a supplied date with no events. The calendar displays all 13 months and includes 31 March 2024, when the last retained interval ended, as a day without a report.
 
-#### Held-out forecasting results
+| Month | Supplied days | Recorded starts | Starts per supplied day |
+| --- | ---: | ---: | ---: |
+| Mar 2023 | 31 | 1,656,193 | 53,425.6 |
+| Apr 2023 | 30 | 1,376,050 | 45,868.3 |
+| May 2023 | 31 | 1,624,353 | 52,398.5 |
+| Jun 2023 | 30 | 1,390,721 | 46,357.4 |
+| Jul 2023 | 31 | 1,389,007 | 44,806.7 |
+| Aug 2023 | 31 | 1,417,946 | 45,740.2 |
+| Sep 2023 | 30 | 1,371,392 | 45,713.1 |
+| Oct 2023 | 0 | 0 | Undefined |
+| Nov 2023 | 0 | 0 | Undefined |
+| Dec 2023 | 30 | 1,165,583 | 38,852.8 |
+| Jan 2024 | 31 | 1,640,771 | 52,928.1 |
+| Feb 2024 | 29 | 1,634,153 | 56,350.1 |
+| Mar 2024 | 30 | 1,447,557 | 48,251.9 |
 
-The official run used 48 cells. Training used 187 eligible dates, model selection used 38, and band calibration used 41. The untouched test split covered 47 eligible dates from 13 February through 30 March 2024, totaling 2,256 cell-days. Validation selected gradient boosting for both targets. The archived demonstration forecasts 31 March 2024 from data through 30 March.
+Monthly raw totals should be read alongside report counts. Even starts per supplied day remain sensitive to fleet activity and the mix of vehicles in service. We therefore do not label a high month as degraded network performance solely from these counts.
 
-| Method | Event starts MAE | Event minutes MAE |
+The mean starts per supplied report day vary by weekday. Monday through Friday range from about 60,665 to 63,745, Saturday is about 8,145, and Sunday about 22,596. This strong pattern motivated the day-of-week view and the seven-day lag and baseline in forecasting. It also makes weekday-matched comparison important. The data cannot separate a change in network quality from a change in fleet exposure or logging behavior.
+
+### 3.2 Duration and segment shape
+
+The median interval is 110 seconds. The 25th, 75th, 90th, 95th, and 99th percentiles are 44, 254, 498, 727, and 1,410 seconds. The mean is 211.81 seconds. About 4,887,408 intervals (30.33%) last under one minute, while 6,551 last at least one hour. The longest retained interval lasts about 31.91 days. Summing all interval durations gives about 39,503 event-days across records. That sum can exceed the actual calendar span because intervals from different terminals overlap.
+
+This skewed distribution argues against one linear scale that treats count and duration as interchangeable. The map uses count for fill and mean visible event duration for stroke width. The event list exposes full and window-clipped duration, so an extreme case remains inspectable without controlling the entire map's visual range.
+
+The endpoint heuristic assigns 6,346,062 intervals (39.38%) to “Nearby endpoints”, 6,321,216 (39.23%) to “Moving signal drop”, 3,403,575 (21.12%) to “Invalid endpoint”, and 42,873 (0.27%) to “GPS speed flag”. “Nearby” indicates endpoints within the chosen gap threshold. It does not establish that the vehicle stayed still. “Moving” describes endpoint separation, not the actual path or a verified tunnel or dead-zone cause. The invalid-endpoint category includes cases with an unmappable start, which explains why it is slightly larger than the unmappable-start total.
+
+### 3.3 Spatial concentration
+
+The processed data contain 66,240 occupied H3 resolution-8 cells and 2,037 occupied resolution-5 parent cells. At resolution 5, the ten busiest cells hold about 3.81 million starts, or 29.99% of all mappable starts. The 48 busiest hold about 7.54 million, or 59.34% of mappable starts. This concentration supports a ranked area index and makes a limited 48-cell forecasting workbench useful for an operator demonstration. The other areas remain on the historical map. Selecting cells for modeling from the **training period only** avoids choosing them based on later test activity.
+
+Counts alone cannot determine a signal failure rate. Such a rate would require, for each area and period, the number of fleet traversals or another measured exposure denominator. The H3 map manages visual overplotting and discloses sparse observations. It does not mathematically remove event-triggered sampling bias.
+
+## 4. Processing and cleaning decisions
+
+The [preparation module](dahboard/backend/prepare.py) accepts the official ZIP, an extracted report directory, or a CSV. It detects comma and semicolon delimiters from each file header, validates the required columns, and reads records in batches of up to 70,000 through Arrow into DuckDB. The pipeline creates the new database in a temporary directory and replaces the target after successful completion. Report availability comes from daily filenames. A standalone file without a recognized date falls back to event start dates.
+
+The event filter matches the GSM-below-30% description. Date and time strings are parsed as day/month/year plus 24-hour time. A missing start, missing end, or end earlier than start is counted under invalid time and excluded. We use start-inclusive and end-exclusive selected windows. For a record with start \(s\), end \(e\), and window \([a,b)\), visible duration in seconds is \(\max(0,\min(e,b)-\max(s,a))\). A start at the selected end belongs to the next window. Zero-duration records can still count as starts in their start bucket.
+
+The source `TotalDuration` is parsed and stored as `reported_seconds`. We calculate elapsed duration from timestamps and use that for time aggregation. A record is flagged when the difference from the supplied duration exceeds the larger of 60 seconds or 10% of elapsed time. This retains a transparent comparison between source and computed duration.
+
+Coordinates are parsed in **longitude, latitude** order, then checked against valid geographic bounds and the `0,0` placeholder. A valid start gets an H3 resolution-8 cell, and its parents at resolutions 3–7 are precomputed. A valid start with a bad end still contributes to the map. A bad start remains available in the timeline and event list but has no cell. For two valid endpoints, the pipeline calculates a Haversine straight-line distance. A gap of at least 500 metres with zero elapsed time or an implied speed above 140 km/h receives a GPS speed flag. An unflagged gap of at least 300 metres is classified as moving. The thresholds are review heuristics chosen for this entry, not validated telecom ground truth.
+
+### 4.1 Adding reports to the prepared archive
+
+Local operators can enable imports through Flask. The uploader checks the required CSV columns, row shape, report dates, and GSM timestamps, then returns a preview with event and quality counts. The original archive retains identical rows because they may come from different terminals. Imports reject report dates already present and events that match an existing record. This protects existing totals when a source file is uploaded again.
+
+An append updates event rows, the H3 index, report dates, and quality counts in one DuckDB transaction. Existing event IDs remain stable. Forecast artifacts carry the archive revision used for training. Flask withholds an outdated artifact until a model is trained against the updated database. See the [import steps and schema](README.md#append-new-reports-locally).
+
+## 5. From observations to dashboard structure
+
+| Evidence or constraint | Decision | Where a user sees it |
+| --- | --- | --- |
+| Millions of dense points | Group starts into H3 hexagons, with resolution 3–8 chosen from map zoom. | Map and area index. |
+| Frequency and time answer different questions | Fill shows count, outline width shows mean event duration, and the area index ranks by count or mean duration. | Map legend, tooltip, ranking menu. |
+| Durations have a long tail | Use a log count scale capped near the visible cells' 95th percentile and a bounded width scale. | Map fill and outline. |
+| 21.12% lack mapped starts | Display mapped percentage apart from all-event totals. | Overview and Data quality. |
+| 62 report dates are missing | Hatch missing or partial time buckets and show a report calendar. | Timeline and Data quality. |
+| Strong weekday variation | Average starts per *supplied day* by weekday. | Day-of-week patterns. |
+| Intervals cross midnight | Clip duration to each affected time bucket and selected window. | Time aggregation, summary, and event details. |
+| Start and end may differ or be invalid | Inspect both endpoints with a visual connector and flags. | Events detail dialog. |
+| Forecasting needs trustworthy context | Show forecast date, area, range, selected method, baseline scores, and prior records. | Forecasts and model accuracy disclosure. |
+
+The interface uses four views.
+
+- **Overview** links the period controls, map, rankings, mean event duration, report-day count, activity timeline, and weekday profile. A selected H3 cell scopes the timeline and event list to the same area. Comparison rows link to each period's records and restore the original window and area on return.
+- **Events** pages through records and filters for moving drops, nearby endpoints, GPS flags, or duration mismatches. The detail map opens at a regional scale and fits both endpoints as needed. The connector joins recorded endpoints with a straight line.
+- **Forecasts** shows next-day estimates by modeled area, prediction intervals, held-out scores, and anomaly links. Selecting an area marks it on the map. Switching forecast units preserves the selection, and a seven-day history action opens the records leading up to the forecast date.
+- **Data Quality** lists the archive months, daily report availability, cleaning counts, and the report importer when enabled.
+
+The map starts at a national extent and uses a subdued basemap with Natural Earth country borders and a separate wilaya boundary layer. Event cells use a sequential blue-to-teal scale. Numeric tooltips and the ranking list show counts and mean durations. Stroke width represents mean duration, and dashed outlines identify fewer than five events. Area names identify wilayas and approximate geographic regions. The header uses the white ATS mark on navy in both themes. The interface supports English and French, light and dark themes, bundled fonts, and reduced motion.
+
+## 6. Time and map query semantics
+
+The Next.js frontend proxies data requests to Flask, which opens DuckDB in read-only mode by default. `/api/meta` lists pipeline and quality counts plus report dates. `/api/summary` returns overlapping intervals, starts, clipped seconds, flags, coverage, and a weekday profile. `/api/timeline` uses hourly buckets for windows up to 72 hours, daily buckets for windows up to 110 days, and weekly buckets thereafter. `/api/map` returns H3 aggregations for the visible region, including comparison counts when requested. `/api/events` pages through individual intervals. `/api/forecast` reads the local forecast artifact.
+
+The viewport determines **which cells to display**. Once a cell is selected, the map query counts all intervals assigned to that complete H3 cell. This keeps the number on a hexagon consistent with the selected-area summary. The map returns at most 1,000 cells and discloses when it truncates the view, prompting closer zoom. Its fill scale is recalculated for the visible cells and is logarithmic, so colors communicate relative intensity at the current extent. A color at one zoom or time window should not be compared as an absolute value against a different view without checking the legend and numeric counts.
+
+The comparison displays two bar charts of event starts with a shared count scale. The longer period sets the time bucket size for both charts. The summary shows event counts, mean duration, and supplied report days for each window. It displays the count difference when the windows have equal duration and the same nonzero report-day count. The report calendar can open a missing date as an archive-wide hourly view. For example, an interval from 23:55 to 00:10 contributes five minutes to one day and ten to the next, even when the second day has no report of its own.
+
+## 7. Forecasting design, validation, and results
+
+The modeling target is daily **recorded starts** and daily **summed event minutes** in each selected resolution-5 H3 area. The model cannot estimate a physical coverage probability because the source has no healthy-signal samples or fleet exposure. A cell with a supplied report but no event is represented as zero recorded starts or minutes for that day. An unsupplied date is missing, not zero. A modeled date requires seven consecutive preceding report dates, so every lag and rolling input is available from earlier observations.
+
+The feature vector has 19 inputs. It includes weekday, sine and cosine of calendar month, area center latitude and longitude, and for each target, lags at 1, 2, 3, and 7 days, trailing means over 3 and 7 preceding days, and trailing standard deviation over 7 preceding days. Every rolling calculation shifts by one day before aggregation. The [pipeline tests](dahboard/tests/test_pipeline.py) check that changing a target on date \(t\) does not change that date's features.
+
+For each target, the [forecasting module](dahboard/backend/forecast.py) trains a pooled `HistGradientBoostingRegressor` with Poisson loss, learning rate 0.07, 150 boosting iterations, 23 maximum leaf nodes, minimum leaf size 30, L2 regularization 2, and fixed random seed 2026. It evaluates the candidate against the previous day, the same day last week, and the trailing seven-day mean. Validation MAE chooses the displayed method. The boosted candidate is refit on training plus validation after selection. The final test period stays outside method selection and fitting.
+
+| Split | Eligible dates | Cell-days | Calendar range |
+| --- | ---: | ---: | --- |
+| Initial training | 187 | 8,976 | 8 Mar–10 Sep 2023 |
+| Method selection | 38 | 1,824 | 11 Sep 2023–2 Jan 2024 |
+| Interval calibration | 41 | 1,968 | 3 Jan–12 Feb 2024 |
+| Final test | 47 | 2,256 | 13 Feb–30 Mar 2024 |
+
+The ranges include calendar gaps. “Eligible dates” counts only dates with the necessary preceding report history. Test predictions are one day ahead and may use earlier test dates once those dates would already have been observed. This is a historical replay, not a recursively generated multi-day forecast.
+
+| Method | Event-start MAE per cell-day | Event-minute MAE per cell-day |
 | --- | ---: | ---: |
 | Gradient boosting, selected on validation | 92.26 | 256.13 |
 | Previous day | 192.74 | 512.54 |
 | Same day last week | **78.11** | **228.38** |
 | Trailing seven-day mean | 193.93 | 506.20 |
 
-MAE measures mean absolute error per cell-day. The weekly baseline led both metrics on the test split. The deployed boosting models remain the choices made on validation, preserving the separation between evaluation and model selection. Their held-out weighted absolute percentage errors were 18.0% for event starts and 18.5% for event minutes. The nominal 90% intervals covered 97.2% and 96.8% of held-out observations respectively, so the bands were conservative on this split. The official jury rubric can award a modeling bonus, with the live demonstration determining points. [Kaggle evaluation rubric](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation)
+Validation selected boosting for both targets, at 137.46 event starts MAE and 364.02 event minutes MAE. On the untouched test split, the weekly baseline beat boosting for both. The dashboard keeps the validation-selected boosting result and shows the stronger held-out reference rather than using test outcomes to revise the selection. The boosted model's held-out WAPE is 18.01% for starts and 18.53% for minutes. WAPE is total absolute error divided by total observed value over the evaluated cell-days. Neither metric measures the correctness of a network dead-zone diagnosis.
 
-#### Verification
+The prediction band uses the 90% finite-sample quantile of calibration absolute errors scaled by \(\sqrt{\max(1,\hat y)}\). For a new prediction \(\hat y\), the band radius is that calibrated quantile times the same square-root scale, and the lower end is clipped at zero. Observed test coverage was 97.16% for starts and 96.76% for minutes, which was conservative relative to the nominal 90% level. Nearby cells and neighboring days are dependent, so this empirical split result should not be read as a universal future coverage guarantee. The saved artifact forecasts 31 March 2024 for 48 areas using reports through 30 March.
 
-Five regression checks passed for mixed archive formats and report dates, interval clipping and zero-length starts, H3 and GPS filters, whole-cell counts at viewport edges, and prior-only forecast features. Both the official app and synthetic preview passed desktop and mobile Chromium flows for comparison, event drill-down, calendar navigation, and forecast inspection. The browser recorded no failed requests, page errors, or outside requests in those flows. On the official archive, the weekly timeline reconciled with the summary totals for starts and event seconds, and the reporting calendar reconciled with all 334 source days. The optimized interval query preserved all 57 weekly buckets and took about nine seconds for the full archive in a local benchmark.
+## 8. Anomaly review
 
-The forecast is evaluated as a historical replay from the last available report. Forecast activity estimates depend on continued reporting and comparable fleet behavior. Timestamped archive events stand in for data that would have been available at the historical cutoff; there is no receipt timestamp with which to audit operating delays. The tested results apply to the modeled H3 cells and the supplied archive. Blank regions retain the event-log ambiguity throughout the dashboard.
+The anomaly scan considers the last 14 supplied report dates for each modeled cell and both targets. For each date it looks back 42 calendar days of available reports, requiring at least 14 historical observations. If at least four observations match the same weekday, it uses those for the reference. Otherwise it uses the available history. It calculates a median and a median absolute deviation. A candidate must exceed the reference by at least 3.5 robust scale units and also by at least 5 starts or 30 event minutes. The official run produced 19 alert rows under these rules.
 
-### 6. Five-minute jury demo
+An alert is a review prompt. There are no labeled incident causes or measured false-positive rates. Selecting one opens its date and area in the event explorer, so a user can check the contributing intervals and GPS flags. The algorithm is deliberately separate from the next-day forecast, because an unusual observed increase and a model prediction answer different questions.
 
-1. Open the archive overview and explain the signal threshold and the meaning of a blank map. Point out frequency, time and reported-day counts.
-2. Select a hotspot, switch between starts and event time, compare a prior period, then brush an interesting day or hour.
-3. Open an event in the selected cell, inspect both endpoints and the interval, then show the date coverage and GPS flag rules.
-4. Present the model and its baseline comparison, forecast interval and anomaly workflow. Open a flagged anomaly's underlying records.
-5. Close with the public source, reproducible preprocessing and methodology. Run the demo locally with the private archive, or use the synthetic dataset for a public preview.
+## 9. Verification and practical limits
 
-The [README](README.md) contains the exact run commands. The implementation lives in `prepare.py`, `forecast.py`, the Flask API in `server.py`, the Next.js dashboard in `app/`, public map assets in `public/static/`, and the optional `make_demo.py` preview generator.
+Six pipeline regression checks cover archive formats and filename dates, invalid timestamps, midnight allocation, zero-length starts, H3 and GPS filtering, whole-cell counts at viewport edges, prior-only forecast features, and import validation and append behavior. Browser checks have covered the official and synthetic datasets on desktop and phone, including date presets, custom ranges, comparison, map selection, timeline drill-down, event filtering, report-calendar navigation, forecast unit switching, area selection, and anomaly links. A synthetic upload verified the preview and append steps. The original official archive check reconciled starts and event seconds with the full timeline and all 334 supplied dates. In that local benchmark, the interval query returned all 57 weekly buckets in about nine seconds.
 
-### 7. Competition review
+The data cannot distinguish an unvisited location from a visited location with healthy signal. A report day gives no fleet traversal count per H3 cell, and the two coordinates do not establish the actual route. The duration and movement flags depend on selected thresholds and source timestamps. Forecast results apply to the 48 modeled cells and the archive's reporting process. The model uses no weather, traffic, maintenance, or tower data. The archive lacks receipt timestamps, so the historical replay assumes records would have been available according to their recorded dates. The weekly baseline outperformed the selected boosted model on the final test.
 
-| Jury criterion | Where to verify it in ATS GSM Observatory |
+## 10. Jury walkthrough and evaluation
+
+1. Open **Overview**. Explain the 30% threshold, show the map at national scale, then compare event count, mean duration, and report-day coverage for two periods.
+2. Select an area and narrow the timeline to a day or hour. Open an event and review both recorded endpoints, interval duration, and quality flags.
+3. Show the dates without reports in **Data Quality**, including October and November 2023. Explain how unmapped events still appear in the time summaries.
+4. Select a modeled area in **Forecasts**. Show the prediction interval, compare the held-out scores with the weekly baseline, and open an anomaly's underlying records.
+5. Close with the reproduction guide and explain which input data and model artifacts stay private. Use synthetic data for a public rehearsal.
+
+| Jury criterion | What to inspect |
 | --- | --- |
-| Visual encoding (35) | Zoom the map to change aggregation. Inspect counts, mean durations and sparse outlines against numeric values in the area index and tooltip. |
-| Historical exploration (30) | Brush from the full archive to a day or hour, compare periods and open the weekday profile. Event minutes split at time boundaries. |
-| Event bias (20) | Read the blank-map explanation, missing-report hatching, GPS rules and report calendar. Counts depend on the routes traveled. |
-| Operator interaction (15) | Select a cell, inspect its records and review original endpoints, duration and flags. |
-| Predictive bonus (10) | Inspect next-day cell forecasts, empirical intervals, held-out errors and baselines. Open the event list for a historical anomaly. |
+| Visual encoding (35) | Compare count, mean duration, and sparse outlines with numerical values in the rankings and tooltips. Zoom to change the H3 aggregation. |
+| Historical exploration (30) | Inspect weekly, daily, and hourly buckets, compare periods on a shared scale, and open weekday patterns. |
+| Event bias (20) | Check the blank-map caveat, missing-report hatching, mapped share, report calendar, and GPS flags. |
+| Operator interaction (15) | Select a cell, open its records, and review endpoints, duration, and quality flags. |
+| Predictive bonus (up to 10) | Inspect next-day estimates, prediction intervals, holdout scores, baselines, and the anomaly-to-event interaction. |
 
-The live help dialog includes this rubric and submission instructions. Local verification covered desktop and phone interactions, both datasets, empty results, invalid time ranges, event paging, filtering, timeline zoom, model details and drill-down. Across the full official archive, starts, summed event seconds and report-day counts reconciled with the timeline. The sparse-cell rule and color scale are design choices. The jury assigns all scores.
+## 11. Reproduction and submission boundary
 
-The public source package contains the dashboard, README, preprocessing, model code, tests, public map assets and this report. Inputs, databases, model outputs and screenshots are excluded. Public GitHub visibility at the deadline, the eligible commit, team registration, the single Kaggle Writeup and the live presentation require external evidence. Local verification does not establish those milestones.
+The [README](README.md) covers installation, the official and synthetic archives, forecasts, local report imports, and the two-server startup. Application source is under [dahboard/](dahboard/). The [demo generator](dahboard/scripts/make_demo.py) creates fictional reports, and the [asset utility](dahboard/scripts/fetch_assets.py) rebuilds the bundled basemap and supported vendor files.
+
+The public source package excludes original reports, prepared databases, fitted models, per-cell forecast outputs, and screenshots of private data. The Kaggle Writeup, collaborator settings, cover image, eligible GitHub commit, and live demonstration are separate submission steps. The jury assigns the competition score.
+
+## Source and calculation notes
+
+- The challenge interpretation and submission checklist were checked against the official [overview](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview), [data description](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/data), [evaluation](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/overview/evaluation), and [rules](https://www.kaggle.com/competitions/haick-2026-spatio-temporal-gsm-visualization/rules) through the authenticated Kaggle CLI on 19 December 2026.
+- Audit counts, quantiles, weekday and monthly summaries, and H3 concentration came from the prepared competition archive in DuckDB.
+- Split dates, error scores, empirical coverage, and alert counts came from the local forecast artifact for the competition archive.
+- Spatial indexing uses [H3](https://h3geo.org/docs/api/indexing/). The basemap uses [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and [wilaya boundaries](https://github.com/namrouche993/algeria-wilayas-geojson/tree/main/v58). The ATS logo is sourced from [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Logo_ATS.jpg). Vendor licenses are in [dahboard/public/static/vendor/](dahboard/public/static/vendor/).

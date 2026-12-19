@@ -16,7 +16,7 @@ import duckdb
 from h3.api import basic_int as h3
 import pyarrow as pa
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / 'data' / 'gsm.duckdb'
 FIELDS = {
     'description': 'EventDescription', 'start_date': 'EventStartDate', 'start_time': 'EventStartTime',

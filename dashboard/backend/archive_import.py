@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 from zipfile import BadZipFile
 
-from prepare import build_database, refresh_stats
+from .prepare import build_database, refresh_stats
 
 
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024

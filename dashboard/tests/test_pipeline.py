@@ -12,9 +12,9 @@ from h3.api import basic_int as h3
 import numpy as np
 import pandas as pd
 
-from forecast import feature_frame
-from prepare import build, FIELDS
-from server import create_app, map_cells
+from backend.forecast import feature_frame
+from backend.prepare import build, FIELDS
+from backend.server import create_app, map_cells
 import duckdb
 from datetime import datetime
 

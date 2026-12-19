@@ -14,8 +14,8 @@ import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 from threadpoolctl import threadpool_limits
 
-from archive_import import archive_revision
-from prepare import DEFAULT_DB
+from .archive_import import archive_revision
+from .prepare import DEFAULT_DB
 
 TARGETS = ('events', 'minutes')
 BASELINES = ('previous_day', 'previous_week', 'trailing_week_mean')

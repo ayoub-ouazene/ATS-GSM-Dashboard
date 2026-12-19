@@ -9,7 +9,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 
-from prepare import ROOT, FIELDS
+from backend.prepare import FIELDS, ROOT
 
 
 def text_duration(seconds):

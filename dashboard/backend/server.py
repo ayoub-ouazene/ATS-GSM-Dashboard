@@ -15,9 +15,10 @@ from h3.api import basic_int as h3
 from waitress import serve
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from archive_import import MAX_UPLOAD_BYTES, archive_revision, import_reports
-from prepare import DEFAULT_DB, ROOT
+from .archive_import import MAX_UPLOAD_BYTES, archive_revision, import_reports
+from .prepare import DEFAULT_DB, ROOT
 
+DOCUMENTS = ROOT.parent
 WINDOW = '''e.start_ts < ? AND (e.end_ts > ? OR (e.seconds = 0 AND e.start_ts >= ?))'''
 GPS = "e.segment IN ('GPS speed flag', 'Invalid endpoint')"
 
@@ -158,7 +159,7 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
 
     def connect():
         if not db_path.is_file():
-            raise FileNotFoundError('Local data is missing. Run prepare.py or follow the sample setup in README.md.')
+            raise FileNotFoundError('Local data is missing. Run the preparation command in README.md.')
         return duckdb.connect(str(db_path), read_only=not enable_imports, config={'threads': 4, 'memory_limit': '2GB'})
 
     @application.errorhandler(ValueError)
@@ -176,11 +177,11 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
 
     @application.get('/methodology')
     def methodology():
-        return send_file(ROOT / 'REPORT.md', mimetype='text/plain; charset=utf-8')
+        return send_file(DOCUMENTS / 'REPORT.md', mimetype='text/plain; charset=utf-8')
 
     @application.get('/run-guide')
     def run_guide():
-        return send_file(ROOT / 'README.md', mimetype='text/plain; charset=utf-8')
+        return send_file(DOCUMENTS / 'README.md', mimetype='text/plain; charset=utf-8')
 
     @application.get('/api/meta')
     def metadata():
@@ -296,11 +297,11 @@ def create_app(db_path=DEFAULT_DB, forecast_path=None, *, enable_imports=False):
     @application.get('/api/forecast')
     def forecast():
         if not forecast_path.exists():
-            return jsonify(error='No trained model for this database. Run forecast.py to build it.'), 404
+            return jsonify(error='No trained model for this database. Run python -m backend.forecast to build it.'), 404
         result = json.loads(forecast_path.read_text(encoding='utf-8'))
         with connect() as db:
             if result.get('archive_revision') != archive_revision(db):
-                return jsonify(error='The archive has changed. Run forecast.py again to refresh forecasts.'), 409
+                return jsonify(error='The archive has changed. Run python -m backend.forecast to refresh forecasts.'), 409
         for field in ('predictions', 'anomalies'):
             result[field] = [{**geometry(int(item['cell'], 16)), **item} for item in result[field]]
         return jsonify(result)
